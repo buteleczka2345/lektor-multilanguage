@@ -294,6 +294,7 @@
     // własnego pliku (YouTube / Netflix / HBO Max mają pierwszeństwo). Każda kwestia w obu wersjach: przetłumaczona
     // (to czyta lektor) i oryginał, jeśli jest — przekleństwo w którejkolwiek wycisza.
     var extCues = null;   // { vid, list, info, at, dur }
+    var lektorRaw = null;   // [AGENT-EXP] 2026-11-29: { key, cues: [{startMs,endMs,text,orig}], at } — podgląd w ustawieniach
 
     // [FIX 2026-11-25] NAPISY Z POPRZEDNIEGO FILMU. Lektor (dom_content.js) dosyła swoją listę co 15 s, a cenzor
     // przypisywał ją do filmu, który grał W CHWILI ODBIORU. Po przejściu na inny film bez odświeżenia karty stara lista
@@ -321,6 +322,8 @@
             }
             return;
         }
+        // [AGENT-EXP] 2026-11-29: surowa lista lektora (tekst + oryginał) dla podglądu na żywo w AI Subtitle Translatorze
+        lektorRaw = Array.isArray(d.cues) && d.cues.length ? { key: String(d.key || ''), cues: d.cues, at: Date.now() } : null;
         var list = [];
         (Array.isArray(d.cues) ? d.cues : []).forEach(function (c) {
             if (!c) return;
@@ -1664,11 +1667,8 @@
     // ms czasu rzeczywistego → sekundy materiału (przy 1.5× okno w materiale musi być 1.5× dłuższe).
     // [AGENT-EXP] 2026-10-20: trzeci suwak z „Netflix Cenzor 4.6” — TEMPO TEKSTU. Auto = tempo filmu (jak dotąd);
     // ręcznie = suwak 0,25–2,5, niezależny od tempa filmu (mniej = krótsze okna ciszy, więcej = dłuższe).
-    // [AGENT-EXP] 2026-11-26: przywrócone — film na 1,5× → cenzor liczy okna ciszy też na 1,5× (było 1,2×).
-    // Działa zawsze, niezależnie od suwaka i trybu Auto; przy innych prędkościach filmu bez zmian.
-    var FILM_RATE_15_CENZOR = 1.5;
+    // [AGENT-EXP] 2026-11-29: usunięte wymuszenie 1,5× przy filmie na 1,5× — suwak działa przy każdej prędkości.
     function textRate() {
-        if (Math.abs(speedOf() - 1.5) < 0.05) return FILM_RATE_15_CENZOR;
         if (opt.cenzorTextAuto) return speedOf();
         var n = Number(opt.cenzorTextRate);
         return (!isFinite(n) || n <= 0) ? 1 : Math.min(2.5, Math.max(0.25, n));
@@ -2568,6 +2568,22 @@
     var nfTicks = 0;
     buildRegex();
     window.lektorCenzor = {
+        // [AGENT-EXP] 2026-11-29: podgląd napisów na żywo (AI Subtitle Translator w ustawieniach, chrome.scripting).
+        // Lista lektora (każda platforma ją tu przysyła), a bez niej — napisy złapane przez cenzora (np. YouTube timedtext).
+        // `sig` = podpis listy, którą ustawienia już mają — wtedy wysyłamy tylko czas (lista 1000+ kwestii co sekundę to za dużo).
+        viewer: function (sig) {
+            var v = mainVideo(), list, key;
+            if (lektorRaw) {
+                key = 'lektor: ' + lektorRaw.key;
+                list = lektorRaw.cues.map(function (c) { return [+c.startMs, +c.endMs, String(c.text || ''), String(c.orig || '')]; });
+            } else {
+                key = 'cenzor';
+                list = (cues.length ? cues : (cuesByVid.get(curVid) || [])).map(function (c) { return [Math.round(c.start * 1000), Math.round(c.end * 1000), String(c.text || ''), '']; });
+            }
+            var mySig = key + '|' + list.length + '|' + (list.length ? list[0][0] + ':' + list[list.length - 1][1] : '') + '|' + (lektorRaw ? lektorRaw.at : '');
+            return { sig: mySig, key: key, n: list.length, cues: mySig === sig ? null : list,
+                t: v ? Math.round(v.currentTime * 1000) : -1, paused: v ? v.paused : true, title: document.title, href: location.href };
+        },
         status: function () {
             return { on: opt.cenzorOn, live: opt.cenzorLive, priority: opt.cenzorPriority, vid: curVid, cueMode: cueMode, cues: cues.length,
                 timingModelLoaded: !!(window.PMT_MUTE_TIMER && window.PMT_MUTE_TIMER.computeCueMuteWindows),
@@ -2586,6 +2602,8 @@
                         durationMs: Math.round((w.end - w.start) * 1000) };
                 }),
                 mask: maskOn(),   // [AGENT-EXP] 2026-11-17: kreski w napisach na ekranie (tryb „dashes”)
+                // [AGENT-EXP] 2026-11-29: wszystkie okna ciszy [start, koniec] w s — czerwone znaczniki na pasku lektora
+                marks: windows.map(function (w) { return [Math.round(w.start * 10) / 10, Math.round(w.end * 10) / 10]; }),
                 windows: windows.length, track: lastTrackInfo, muting: muting,
                 coveredFrom: Math.round(covStart * 10) / 10,   // [AGENT-EXP] 2026-11-14: od kiedy plik pokrywa film (0 = od początku)
                 coveredUntil: Math.round(covEnd * 10) / 10,

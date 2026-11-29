@@ -25,7 +25,7 @@ const SCHEMA = [
   ]},
   { sec: '🗂️ Karty i pauza', sub: 'Zachowanie przy wielu kartach i pauzie.', items: [
     { k: 'singleTabMode', t: 'bool', def: true, label: 'Tylko jedna karta naraz', hint: 'Audio Focus — druga karta uciszana' },
-    { k: 'autoMuteHidden', t: 'bool', def: true, label: 'Wyciszaj kartę w tle', hint: 'Gdy przełączysz okno lub kartę' },
+    { k: 'autoMuteHidden', t: 'bool', def: true, label: 'Wyciszaj kartę w tle', hint: 'Gdy przełączysz okno lub kartę. Odznacz = czytaj poza kartą (lektor mówi dalej na Netflixie, YouTube i innych stronach)' },   // [AGENT-EXP] 2026-11-29
     { k: 'pauseVideoWithLektor', t: 'bool', def: false, label: 'Pauzuj film razem z lektorem', hint: 'Film czeka, aż lektor skończy kwestię' },
     // [AGENT-EXP] 2026-10-22: lektor nie pomija i nie ucina zdań; pauza filmu → dokończ bieżące zdanie
     { k: 'readToEnd', t: 'bool', def: false, label: 'Czytaj zawsze do końca', hint: 'Lektor nie pomija ani nie ucina zdań; po pauzie filmu kończy bieżące zdanie' }
@@ -616,6 +616,74 @@ async function aitStatusText() {
   return 'Translator: ' + t + ' · Prompt AI: ' + p + (ready ? '' : ' — wymagany Chrome 138+ i model z chrome://components.');
 }
 
+// [AGENT-EXP] 2026-11-29: 📺 podgląd na żywo — napisy wczytane przez lektora w karcie z filmem (YouTube, Netflix, inne),
+// z czasami; bieżąca kwestia (wg czasu filmu) podświetlona i przewijana. Dane: window.lektorCenzor.viewer() w cenzor_main.js.
+// Pole „Zawartość / wynik” dostaje te napisy jako .srt — można je od razu przetłumaczyć albo pobrać.
+const aitMsTs = (ms) => { ms = Math.max(0, Math.round(ms)); const p = (n, w) => String(n).padStart(w, '0');
+  return p(Math.floor(ms / 3600000), 2) + ':' + p(Math.floor(ms / 60000) % 60, 2) + ':' + p(Math.floor(ms / 1000) % 60, 2) + ',' + p(ms % 1000, 3); };
+function aitLiveView(content, onName) {
+  const btn = el('button', { class: 'btn', style: 'margin-top:6px;' }, '📺 Napisy z filmu na żywo');
+  const box = el('div', { style: 'display:none;position:relative;height:260px;overflow:auto;margin-top:6px;border:1px solid var(--line, #444);border-radius:8px;padding:4px;font-size:13px;' });
+  const head = el('div', { class: 'note', style: 'position:sticky;top:0;background:var(--card, #1e1b4b);padding:4px;z-index:1;' }, 'Szukam karty z filmem…');
+  const rows = el('div');
+  box.appendChild(head); box.appendChild(rows);
+  let timer = null, tabId = null, sig = '', list = [], cur = -1, hover = false;
+  box.addEventListener('mouseenter', () => { hover = true; });   // przeglądasz listę — nie przewijamy pod ręką
+  box.addEventListener('mouseleave', () => { hover = false; });
+
+  const ask = (id) => chrome.scripting.executeScript({ target: { tabId: id, allFrames: true }, world: 'MAIN',
+    func: (s) => (window.lektorCenzor && window.lektorCenzor.viewer) ? window.lektorCenzor.viewer(s) : null, args: [sig] })
+    .then((rs) => rs.map((r) => r.result).filter((r) => r && (r.n > 0 || r.t >= 0)).sort((a, b) => b.n - a.n)[0] || null)
+    .catch(() => null);
+  async function pick() {   // karta z filmem: najpierw ta, co gra dźwięk, potem ostatnio używana
+    const tabs = (await chrome.tabs.query({})).filter((t) => /^https?:/.test(t.url || ''))
+      .sort((a, b) => (!!b.audible - !!a.audible) || ((b.lastAccessed || 0) - (a.lastAccessed || 0))).slice(0, 6);
+    for (const t of tabs) { const r = await ask(t.id); if (r && r.n > 0) return [t.id, r]; }
+    return [null, null];
+  }
+  function render(r) {
+    list = r.cues || []; cur = -1; rows.textContent = '';
+    list.forEach((c, i) => {
+      const row = el('div', { style: 'padding:3px 6px;border-radius:6px;' });
+      row.appendChild(el('span', { style: 'color:var(--muted);font-family:monospace;font-size:12px;' }, aitMsTs(c[0]) + ' → ' + aitMsTs(c[1]) + '  '));
+      row.appendChild(el('span', { 'data-noi18n': '' }, c[2]));
+      if (c[3] && c[3] !== c[2]) row.appendChild(el('div', { 'data-noi18n': '', style: 'color:var(--muted);font-size:12px;' }, c[3]));
+      rows.appendChild(row);
+    });
+    content.value = list.map((c, i) => (i + 1) + '\n' + aitMsTs(c[0]) + ' --> ' + aitMsTs(c[1]) + '\n' + c[2]).join('\n\n') + (list.length ? '\n' : '');
+    onName(((r.title || 'napisy').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'napisy') + '.srt');
+  }
+  async function tick() {
+    let r = tabId != null ? await ask(tabId) : null;
+    if (!r || !r.n) { [tabId, r] = await pick(); sig = ''; if (r && !r.cues) r = await ask(tabId); }   // nowa karta → pełna lista
+    if (!timer) return;   // wyłączono w trakcie
+    if (!r || !r.n) { head.textContent = '⏳ Brak wczytanych napisów — włącz film z lektorem (YouTube, Netflix, inne). Sprawdzam co sekundę…'; return; }
+    if (r.cues) { sig = r.sig; render(r); }
+    // ostatnia kwestia, która już się zaczęła
+    let i = -1; for (let lo = 0, hi = list.length - 1; lo <= hi;) { const m = (lo + hi) >> 1; if (list[m][0] <= r.t) { i = m; lo = m + 1; } else hi = m - 1; }
+    head.textContent = (r.paused ? '⏸ ' : '▶ ') + aitMsTs(r.t).slice(0, 8) + ' · ' + list.length + ' kwestii (' + r.key + ') · ' + (r.title || r.href);
+    const moved = i !== cur;
+    if (moved && rows.children[cur]) rows.children[cur].style.background = '';
+    cur = i;
+    const row = rows.children[i];
+    if (!row) return;
+    row.style.background = r.t <= list[i][1] ? 'rgba(255,212,0,0.30)' : 'rgba(255,255,255,0.10)';   // żółte = mówi teraz, szare = przerwa po niej
+    if (moved && !hover) box.scrollTop = row.offsetTop - box.clientHeight / 2 + row.offsetHeight / 2;
+  }
+  btn.addEventListener('click', () => {
+    if (timer) {   // wyłącz — w polu zostają napisy jako .srt
+      clearInterval(timer); timer = null;
+      box.style.display = 'none'; content.style.display = ''; btn.textContent = '📺 Napisy z filmu na żywo';
+      return;
+    }
+    tabId = null; sig = ''; list = []; cur = -1; rows.textContent = ''; head.textContent = 'Szukam karty z filmem…';
+    box.style.display = ''; content.style.display = 'none'; btn.textContent = '⏹ Zakończ podgląd (napisy zostaną w polu)';
+    let busy = false;
+    timer = setInterval(() => { if (busy) return; busy = true; tick().finally(() => { busy = false; }); }, 1000);
+  });
+  return { btn, box };
+}
+
 function buildSubTranslator() {
   const s = section('🤖 AI Subtitle Translator', 'Wgraj plik z napisami, ustaw prompt i przetłumacz wbudowanym AI Chrome. Numery i czasy kwestii zostają bez zmian. Wynik pobierzesz jako .srt albo wczytasz wprost do lektora.', true);
   s.id = 'ait';
@@ -652,6 +720,9 @@ function buildSubTranslator() {
   s.appendChild(el('b', { style: 'font-size:13px;display:block;margin-top:10px;' }, 'Zawartość / wynik'));
   const content = el('textarea', { spellcheck: 'false', placeholder: 'Tutaj pojawią się wczytane napisy lub wynik tłumaczenia…', style: 'min-height:220px;margin-top:6px;' });
   s.appendChild(content);
+  const live = aitLiveView(content, (name) => { srcName = name; fileName.textContent = name; });
+  s.insertBefore(live.btn, content);
+  s.insertBefore(live.box, content);
 
   const btns = el('div', { class: 'btns' });
   const goBtn = el('button', { class: 'btn primary' }, '🤖 Tłumacz');

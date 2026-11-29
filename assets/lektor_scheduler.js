@@ -28,8 +28,19 @@
         if (hidden) return window.__lektorBufTlo === false ? 0 : 50;
         return 4;
     }
+    // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą” = odznaczone „Wyciszaj kartę w tle” (autoMuteHidden: false) —
+    // lektor czyta też, gdy karta jest ukryta (wcześniej działało tylko na YouTube, Netflix i inne strony milkły).
+    // Czytane prosto z chrome.storage — działa też w ramkach bez options_hooks.js (OCR, Łowca).
+    var readBg = false;
+    try {
+        chrome.storage.local.get('autoMuteHidden', function (r) { readBg = !!r && r.autoMuteHidden === false; });
+        chrome.storage.onChanged.addListener(function (ch, a) {
+            if (a === 'local' && ch.autoMuteHidden) readBg = ch.autoMuteHidden.newValue === false;
+        });
+    } catch (e) {}
+    function visibleOrBg() { return document.visibilityState === 'visible' || readBg; }
     // Czytamy tylko, gdy film gra na widocznej karcie (w tle i w pauzie — wyłącznie nagrywanie do przodu).
-    function canPlay(video) { return !!video && !video.paused && document.visibilityState === 'visible'; }
+    function canPlay(video) { return !!video && !video.paused && visibleOrBg(); }
 
     function send(cfg, msg) {
         try {
@@ -218,7 +229,7 @@
     function volTarget(v) { var run = v && fades && fades.get(v); return run ? run.to : null; }
 
     window.__LektorSched = {
-        CPS: CPS, estSpeechMs: estSpeechMs, slotMs: slotMs, budgetFor: budgetFor, canPlay: canPlay, tick: tick,
+        CPS: CPS, estSpeechMs: estSpeechMs, slotMs: slotMs, budgetFor: budgetFor, canPlay: canPlay, visibleOrBg: visibleOrBg, tick: tick,
         rearmAfterPause: rearmAfterPause, readToEndOn: readToEndOn, setSource: setSource, getSource: getSource,
         duckAllowed: duckAllowed, onDuck: onDuck, setVol: setVol, volTarget: volTarget, duckWhileOn: function () { return duckWhile; }
     };

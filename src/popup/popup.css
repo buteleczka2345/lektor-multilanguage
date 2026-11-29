@@ -162,6 +162,8 @@ select {
 select:focus, .text-input:focus { border-color: var(--acc); box-shadow: 0 0 0 2px rgba(129, 140, 248, .3); }
 select:disabled { opacity: .55; cursor: default; }
 select option { background: #1e1b4b; color: #fff; }
+select optgroup { background: #1e1b4b; color: #a5b4fc; font-style: normal; }   /* [AGENT-EXP] 2026-11-29: nagłówki grup listy (np. „Serwer lokalny”) nie na biało */
+select option:checked { background: #4f46e5; color: #fff; font-weight: 700; }   /* [AGENT-EXP] 2026-11-29: wybrany silnik zostaje podświetlony, gdy myszka jeździ po innych */
 .text-input::placeholder { color: rgba(224, 231, 255, .4); }
 .inline-fields { display: flex; gap: 5px; }
 .inline-fields .text-input { min-width: 0; }
@@ -491,3 +493,21 @@ select.mod-tab { flex: none; width: 82px; padding: 3px 18px 3px 6px; font-size: 
 .rec-diag[open] summary::before { content: '▾ '; }
 .rec-diag summary:hover { color: var(--hl); }
 .rec-diag .footnote { margin-top: 4px; }
+
+/* [AGENT-EXP] 2026-11-29: własna lista „Silnik mowy” (engine_dropdown.js) — wybór tylko klikiem/Enterem */
+.ml-dd-btn {
+    display: block; width: 100%; text-align: left; padding: 7px 28px 7px 10px; color: #fff;
+    background: var(--field) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath fill='%23a5b4fc' d='M0 0h10L5 6z'/%3E%3C/svg%3E") no-repeat right 10px center;
+    border: 1px solid var(--glass-border); border-radius: 8px; font: 12px var(--font); cursor: pointer;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; outline: none;
+}
+.ml-dd-btn:focus-visible, .ml-dd-btn[aria-expanded="true"] { border-color: var(--acc); box-shadow: 0 0 0 2px rgba(129, 140, 248, .3); }
+.ml-dd-list {
+    position: fixed; z-index: 10000; overflow-y: auto; background: #1e1b4b; border: 1px solid var(--acc);
+    border-radius: 8px; padding: 4px 0; box-shadow: 0 8px 24px rgba(0, 0, 0, .5); font: 12px var(--font); outline: none;
+}
+.ml-dd-group { padding: 6px 10px 3px; color: #a5b4fc; font-size: 11px; font-weight: 700; cursor: default; }
+.ml-dd-item { padding: 6px 10px 6px 18px; color: #fff; cursor: pointer; }
+.ml-dd-item.hl { background: rgba(129, 140, 248, .28); }
+.ml-dd-item[aria-selected="true"] { background: #4f46e5; font-weight: 700; padding-left: 10px; }
+.ml-dd-item[aria-selected="true"].hl { background: #5b52f0; }

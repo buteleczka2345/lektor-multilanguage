@@ -98,7 +98,7 @@
             'pendejo', 'pendeja', 'pendejos', 'pendejas', 'pendejada', 'pendejadas',
             'carajo', 'carajos',
             'verga', 'vergas',
-            'pija', 'pijas',
+            'pijas',
             'gilipollas', 'gilipollez', 'gilipolleces',
             'hostia', 'hostias',
             'hijo de puta', 'hija de puta', 'hijos de puta', 'hijueputa', 'hijoputa', 'hijo de la chingada',

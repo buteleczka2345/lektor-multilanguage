@@ -1077,7 +1077,7 @@ if (!('__lektorBufPauza' in window)) {
     function emitIfNew(text) {
         if (!enabled) return;
         if (fileSubs.length) return; // tryb napisów z pliku — żywe czytanie wyłączone
-        if (document.visibilityState !== 'visible') return;
+        if (!pageShown()) return;   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
         // Bezpiecznik: NIGDY nie czytamy śmieci UI (bannery Immersive Translate
         // typu "Enable subtitle settings" na iQIYI), nawet gdyby przedostały się
         // przez selektory. Przerywają one lektora, dlatego blokujemy je tuż przed TTS.
@@ -1095,7 +1095,7 @@ if (!('__lektorBufPauza' in window)) {
             speakTimer = null;
             if (pendingKey !== key) return; // inna ramka/karta zgłosiła ten sam tekst
             pendingKey = null;
-            if (!enabled || document.visibilityState !== 'visible') return;
+            if (!enabled || !pageShown()) return;   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
             var vNow = getVideo(); if (!vNow || vNow.paused) return;
             applyDuck();
             var id = 'stream_' + Date.now() + '_' + key;
@@ -1160,7 +1160,7 @@ if (!('__lektorBufPauza' in window)) {
 
     function scanCaptions() {
         if (!enabled) return;
-        if (document.visibilityState !== 'visible') return;
+        if (!pageShown()) return;   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
         // ENERGIA: czytamy TYLKO z zapamiętanego miejsca; brak → szukamy sami przy grającym filmie (IT, Kreator, wbudowane)
         if (!isIqiyi && !subLockAlive()) { subRelock(); if (!subLockAlive()) subAutoSearchIT(); if (!subLockAlive()) return; }   // [AGENT-EXP] 2026-10-24: IT samo; iQIYI — cała strona (collectITDeep)
         else if (!isIqiyi) subMaybeUpgradeIT();   // [FIX 2026-11-22]
@@ -1207,6 +1207,8 @@ if (!('__lektorBufPauza' in window)) {
     }
 
     // ===== Focus / wiele kart =====
+    // [AGENT-EXP] 2026-11-29: karta widoczna ALBO włączone „Czytaj poza kartą” (autoMuteHidden: false)
+    function pageShown() { return (window.__LektorSched && window.__LektorSched.visibleOrBg ? window.__LektorSched.visibleOrBg() : document.visibilityState === 'visible'); }
     function onFocus() {
         tabFocused = true;
         if (bc) bc.postMessage({ cmd: 'active' });
@@ -1222,7 +1224,7 @@ if (!('__lektorBufPauza' in window)) {
     window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible') onFocus();
-        else { tabFocused = false; stopSpeech(); if (bc) bc.postMessage({ cmd: 'inactive' }); } // ukrycie karty nadal zatrzymuje lektora
+        else { tabFocused = false; if (!pageShown()) stopSpeech(); if (bc) bc.postMessage({ cmd: 'inactive' }); } // ukrycie karty nadal zatrzymuje lektora
     });
     if (bc) bc.onmessage = function (ev) {
         var d = ev.data || {};
@@ -1676,7 +1678,7 @@ if (!('__lektorBufPauza' in window)) {
     loadSettings();
     // ENERGIA: skan strony tylko do czytania w locie. Gdy są całe napisy (plik / na żądanie),
     // czyta harmonogram czasowy — obserwator i pętla stoją; tak samo gdy lektor wyłączony / karta w tle.
-    function wantScan() { return enabled && document.visibilityState === 'visible' && !fileSubs.length; }
+    function wantScan() { return enabled && pageShown() && !fileSubs.length; }   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
     function applyScanState() {
         if (wantScan()) {
             if (!observer) initObserver();

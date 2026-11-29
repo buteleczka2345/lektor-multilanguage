@@ -211,8 +211,10 @@ if (!('__lektorBufPauza' in window)) {
                     recAheadMs = 0;
                     spokenWords = 0;
                     recentSpoken.length = 0;
-                    // NIE czyścimy 'preloaded' — zsyntezowane audio jest nadal aktualne
-                    // (czasy kwestii się nie zmieniły), a ponowna masowa synteza to zacięcia.
+                    // [AGENT-EXP] 2026-11-29: czyścimy 'preloaded' — bramka zapasu w offscreen (aheadPump) po przewinięciu
+                    // po cichu wyrzuca zlecenia „za daleko / minęła”, a strona uważała je za nagrane i czytała na gorąco
+                    // (lektor milkł, potem nadrabiał z rozjazdem). Gotowe nagrania wracają od razu z pamięci / dysku.
+                    preloaded.clear();
                     if (enabled) chrome.runtime.sendMessage({ action: 'TTS_CLEAR_BUFFER' });
                 }, 300);
             });
@@ -615,7 +617,7 @@ if (!('__lektorBufPauza' in window)) {
             for (var k in subSources) {
                 var s = subSources[k];
                 if (!s.cues.length) continue;
-                var hits = screenMatch(s, screenTextsNorm);
+                var hits = screenMatchNear(s, screenTextsNorm, nowMs);   // [AGENT-EXP] 2026-11-29: tylko bieżące miejsce filmu, nie cała oś
                 if (hits > bestHits || (hits && hits === bestHits && screenTieWins(s, subSources[bestKey]))) { bestHits = hits; bestKey = s.key; }   // [AGENT-EXP]
             }
             if (bestKey) {
@@ -855,25 +857,47 @@ if (!('__lektorBufPauza' in window)) {
         // „lektor mówi inne zdania niż na ekranie": przy dwóch polskich plikach (oficjalny
         // Netflixa + tłumaczenie Immersive Translate) wygrywa ten, który widać.
         try { sampleScreen(); } catch (e) {} // zawsze świeży stan ekranu przy wyborze źródła
+        var pv = getVideo(), nowP = pv ? pv.currentTime * 1000 : -1;   // [AGENT-EXP] 2026-11-29
         if (screenSample.shown.length) {
             var sBest = null, sHits = 0;
             for (var sk in subSources) {
                 var ss = subSources[sk];
                 if (!ss.cues.length) continue;
-                var h = screenMatch(ss, screenTextsNorm);
+                // [AGENT-EXP] 2026-11-29: zgodność z ekranem w BIEŻĄCYM miejscu filmu (±10 s), nie na całej osi — krótkie
+                // „Nie.” / „Tak.” z napisów następnego tytułu (Netflix pobiera je pod koniec filmu) wygrywały z bieżącym plikiem
+                var h = nowP >= 0 ? screenMatchNear(ss, screenTextsNorm, nowP) : screenMatch(ss, screenTextsNorm);
                 if (h > sHits || (h && h === sHits && screenTieWins(ss, sBest))) { sHits = h; sBest = ss; }   // [AGENT-EXP]
             }
             if (sBest) { screenMatchKey = sBest.key; return sBest.key; }
         }
         var cur = activeSrcKey ? subSources[activeSrcKey] : null;
         if (cur && cur !== best && !clearlyBetter(best, cur)) return cur.key;
+        // [AGENT-EXP] 2026-11-29: sam „większy plik” (ten sam odcinek, ten sam język) nie zabiera lektora bieżącemu plikowi,
+        // dopóki ten ma jeszcze kwestie w tym miejscu filmu — albo gdy nowy plik nie ma tu żadnej kwestii (napisy następnego
+        // tytułu pod koniec filmu). Przełączamy, gdy bieżący plik się skończył, a nowy ma kwestie w okolicy (±60 s).
+        if (cur && cur !== best && nowP >= 0 && (best.gen || 0) === (cur.gen || 0) && isPolishSrc(best) === isPolishSrc(cur)
+            && (srcLiveAt(cur, nowP) || !srcNear(best, nowP, 60000))) return cur.key;
         return best.key;
+    }
+    function msTxt(ms) { var t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ':' + ('0' + t % 60).slice(-2); }   // [AGENT-EXP] 2026-11-29: do konsoli
+    function srcLiveAt(s, nowMs) {   // [AGENT-EXP] 2026-11-29: plik ma jeszcze kwestie od (teraz − 10 s)
+        var c = s.cues;
+        return c.length > 0 && c[c.length - 1].endMs + getOff() >= nowMs - 10000;
+    }
+    function srcNear(s, nowMs, ms) {   // [AGENT-EXP] 2026-11-29: plik ma kwestię w okolicy bieżącej chwili
+        var off = getOff();
+        for (var i = 0; i < s.cues.length; i++) {
+            var c = s.cues[i];
+            if (c.startMs + off <= nowMs + ms && c.endMs + off >= nowMs - ms) return true;
+        }
+        return false;
     }
     // Ustawienie aktywnego źródła: 'subtitles' = kwestie TEGO jednego pliku.
     // hard = pełny reset (nowe źródło / nowy odcinek): czyścimy kolejkę audio, żeby
     // nigdy nie zabrzmiała kwestia z odrzuconej wersji napisów.
     function applyActiveSource(key, hard) {
         var s = key ? subSources[key] : null;
+        if (hard) { try { var pv0 = getVideo(); console.log('[Multilektor] lektor czyta teraz plik ' + (s ? s.key + ' (' + s.cues.length + ' kwestii)' : '— brak') + (activeSrcKey && activeSrcKey !== key ? ', wcześniej ' + activeSrcKey : '') + (pv0 ? ', film ' + msTxt(pv0.currentTime * 1000) : '')); } catch (e) {} }   // [AGENT-EXP] 2026-11-29
         activeSrcKey = s ? s.key : null;
         subtitles = s ? s.cues.slice() : [];
         panelStatus(subtitles.length ? 'Napisy Netflix: ' + subtitles.length + ' kwestii' : '');   // [AGENT-EXP] 2026-11-26
@@ -1006,7 +1030,10 @@ if (!('__lektorBufPauza' in window)) {
         // (oś czasu od zera) → porzucamy wszystkie dotychczasowe źródła napisów.
         try { checkEpisode(); } catch (e) {}   // [FIX 2026-11-22] zmiana tytułu zauważona, zanim plik trafi do źródeł
         var act = activeSrcKey ? subSources[activeSrcKey] : null;
-        if (act && act.cues.length && (newSubs[0].startMs + 60000 < act.cues[0].startMs)) {
+        // [AGENT-EXP] 2026-11-29: tylko partia od początku osi (< 60 s) to nowy odcinek. Partia ze środka filmu po
+        // przewinięciu wstecz (film wznowiony dalej / skok pod koniec) kasowała wszystkie partie — lektor milkł pod koniec.
+        if (act && act.cues.length && newSubs[0].startMs < 60000 && (newSubs[0].startMs + 60000 < act.cues[0].startMs)) {
+            try { console.log('[Multilektor] partia od początku osi — nowy odcinek, kasuję stare napisy'); } catch (e) {}
             subSources = Object.create(null);
             activeSrcKey = null;
             subtitles = [];
@@ -1014,6 +1041,7 @@ if (!('__lektorBufPauza' in window)) {
         var entry = subSources[srcKey];
         if (!entry) {
             entry = subSources[srcKey] = { key: srcKey, url: String(src.url || ''), cues: [], polish: 0, lastSeen: Date.now(), bornAt: Date.now(), gen: epGen };
+            try { console.log('[Multilektor] nowy plik napisów ' + srcKey + ': ' + newSubs.length + ' kwestii, ' + msTxt(newSubs[0].startMs) + '–' + msTxt(newSubs[newSubs.length - 1].endMs) + (activeSrcKey ? ' (lektor czyta ' + activeSrcKey + ')' : '')); } catch (e) {}   // [AGENT-EXP] 2026-11-29
         }
         entry.lastSeen = Date.now();
         // Netflix dostarcza napisy PARTIAMI (kolejne pliki TTML). Wcześniejsze podejście

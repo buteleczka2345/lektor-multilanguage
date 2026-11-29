@@ -42,14 +42,14 @@ const F32_FILES = ['voices.json', 'vocoder.onnx', 'encoder_sdp.onnx', 'decoder_t
 const DET_INT8_FILES = ['voices.json', 'encoder_int8.onnx', 'decoder_t4_int8.onnx', 'vocoder.onnx'];
 const DET_F32_FILES = ['voices.json', 'vocoder.onnx', 'encoder.onnx', 'decoder_t4.onnx'];
 const REPO_V1 = 'https://huggingface.co/machinekind/Matcha-TTS-PL-Edge/resolve/main/';
-const V1_VOICES = ['female_voxcpm_3', 'male_voxcpm_3'];
+const V1_VOICES = ['male_voxcpm_4', 'male_voxcpm_3']; // [AGENT-EXP] 2026-11-29: female_voxcpm_3 przemianowany w repo na male_voxcpm_4
 // [AGENT-EXP] 2026-11-25: głosy z jednego pliku (repo Matcha-TTS-PL, folder onnx/) — koder, dekoder i wokoder w jednym grafie
 const FULL_FILES = ['voices.json', 'matcha_pl_t4.onnx'];
 const FULL_VOICES = {
     male_voxcpm_1: 'https://huggingface.co/machinekind/Matcha-TTS-PL/resolve/main/onnx/',
     female_voxcpm_1: 'https://huggingface.co/machinekind/Matcha-TTS-PL/resolve/main/onnx/female_voxcpm_1/',
     male_voxcpm_3_pelny: 'https://huggingface.co/machinekind/Matcha-TTS-PL/resolve/main/onnx/male_voxcpm_3/',     // [AGENT-EXP] 2026-11-25: ~88 MB
-    female_voxcpm_3_pelny: 'https://huggingface.co/machinekind/Matcha-TTS-PL/resolve/main/onnx/female_voxcpm_3/',
+    male_voxcpm_4_pelny: 'https://huggingface.co/machinekind/Matcha-TTS-PL/resolve/main/onnx/male_voxcpm_4/', // [AGENT-EXP] 2026-11-29: female_voxcpm_3 przemianowany w repo na male_voxcpm_4
 };
 const ready = new Map();   // głos → true (komplet jest) | Promise (sprawdzanie / pobieranie w toku)
 function idb(mode, fn) {   // fn(store) → wynik po zakończeniu transakcji

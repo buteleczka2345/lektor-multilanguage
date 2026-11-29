@@ -798,7 +798,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             const resp = await sendOffscreen({ target: 'offscreen', action: 'TTS_SAVE_BUFFER', tabId: msg.tabId });
             if (!resp || !resp.ok) { sendResponse({ ok: false, error: (resp && resp.error) || 'Offscreen nie odpowiedział' }); return; }
             const filename = recFilename(msg.title || 'film').replace(/\.wav$/, ' - kwestie.zip');
-            const dlId = await chrome.downloads.download({ url: resp.url, filename, saveAs: false, conflictAction: 'uniquify' });
+            const dlId = await chrome.downloads.download({ url: resp.url, filename, saveAs: true, conflictAction: 'uniquify' });   // [AGENT-EXP] 2026-11-29: okno „Zapisz jako” — własny folder
             sendResponse({ ok: true, downloadId: dlId, filename, count: resp.count, sizeBytes: resp.sizeBytes });
         } catch (err) {
             sendResponse({ ok: false, error: (err && err.message) || String(err) });

@@ -45,7 +45,10 @@ function matchaWebEngine() {
     return mwModP;
 }
 // [AGENT-EXP] 2026-11-25: nazwa głosu Matcha 🌐 = nazwa folderu w pamięci ('matcha/<głos>/…'); wcześniej tylko dwa głosy _2.
-function matchaWebVoiceId(v) { return /^[A-Za-z0-9_-]{1,64}$/.test(String(v || '')) ? String(v) : 'male_voxcpm_2'; }
+function matchaWebVoiceId(v) {
+    v = String(v || '').replace(/^female_voxcpm_3/, 'male_voxcpm_4'); // [AGENT-EXP] 2026-11-29: female_voxcpm_3 przemianowany w repo na male_voxcpm_4 — stare ustawienie dalej gra
+    return /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : 'male_voxcpm_2';
+}
 // Ustawienia jak głosy w serwer_matcha.py: zwykły temp 0.8 / długość 0.8, ':elegancki' 0.6 / 0.92 (speed 1 — tempo ustawia odtwarzacz).
 function matchaWebSynthesize(text, pilne, ticket) {   // [FIX 2026-11-02] ticket: znacznik zadania (awans przez promote)
     const parts = matchaVoice.split(':');
@@ -2712,7 +2715,7 @@ async function ttsSaveBuffer(tabId) {
         const [id, part] = key.split('#');
         const meta = ttsMeta.get(id);
         if (!meta) continue;
-        items.push({ key, url, part: part ? Number(part) : 0, meta });
+        items.push({ key, url, id, whole: part === undefined, part: part ? Number(part) : 0, meta });
     }
     if (!items.length) {
         return { ok: false, error: 'Bufor tej karty jest pusty — najpierw puść film (albo zatrzymaj go z włączonym buforowaniem).' };
@@ -2727,7 +2730,9 @@ async function ttsSaveBuffer(tabId) {
         const czas = typeof it.meta.startMs === 'number' ? zipCzas(it.meta.startMs, '-') : 'bez-czasu';
         const plik = 'kwestie/' + String(nr).padStart(4, '0') + '_' + czas + (it.part ? '_cz' + (it.part + 1) : '') + '.wav';
         files.push({ name: plik, data });
-        spis.push({ nr, plik, startMs: it.meta.startMs ?? null, endMs: it.meta.endMs ?? null, tekst: it.meta.text });
+        // [AGENT-EXP] 2026-11-29: klucz dysku (silnik|głos|tekst) — „📂 Wczytaj bufor filmu” wkłada WAV z powrotem pod niego;
+        // paczki #n długich kwestii nie leżą na dysku, więc nie mają klucza
+        spis.push({ nr, plik, startMs: it.meta.startMs ?? null, endMs: it.meta.endMs ?? null, tekst: it.meta.text, klucz: (it.whole && ttsIdKey.get(it.id)) || null });
         if (typeof it.meta.startMs === 'number' && !it.part) {
             const koniec = typeof it.meta.endMs === 'number' ? it.meta.endMs : it.meta.startMs + 2000;
             srt.push(srt.length + 1 + '\n' + zipCzas(it.meta.startMs, ':') + ' --> ' + zipCzas(koniec, ':') + '\n' + it.meta.text + '\n');

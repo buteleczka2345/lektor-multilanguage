@@ -496,7 +496,7 @@
     }); } catch (e) {}
     function tick() {
         if (!lektorOn || sleeping()) return; // lektor wyłączony / uśpiony listą domen: nic nie pobieramy
-        if (document.visibilityState !== 'visible') return; // karta w tle: nic nie robimy
+        if (!(window.__LektorSched && window.__LektorSched.visibleOrBg ? window.__LektorSched.visibleOrBg() : document.visibilityState === 'visible')) return; // karta w tle: nic nie robimy   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
         if (!autoOn) {
             // tryb „na żądanie”: nowy odcinek = koniec pobierania/tłumaczenia poprzedniego
             if (curKey && videoKey() !== curKey) { runToken++; busy = false; curKey = ''; apply(null); }

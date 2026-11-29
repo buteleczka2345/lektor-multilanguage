@@ -36,7 +36,7 @@ let gpuBroken = !(self.navigator && navigator.gpu);
 let tryb = 'kombi';   // z wiadomości (msg.tryb); zmianę wariantu obsługuje engine.js (nowe workery)
 const CPU_FILES = ['encoder_sdp_int8.onnx', 'decoder_t4_int8.onnx', 'vocoder.onnx'];
 const FP32_FILES = ['encoder_sdp.onnx', 'decoder_t4.onnx', 'vocoder.onnx'];
-// [AGENT-EXP] 2026-11-25: głosy bez stochastycznego rytmu (np. female_voxcpm_3 / male_voxcpm_3 z Matcha-TTS-PL-Edge) mają
+// [AGENT-EXP] 2026-11-25: głosy bez stochastycznego rytmu (np. male_voxcpm_4 / male_voxcpm_3 z Matcha-TTS-PL-Edge) mają
 // zwykły koder: encoder_int8.onnx / encoder.onnx. Najpierw sdp (jak dotąd — głosy _2 bez zmian), potem zwykły.
 const FULL_FILES = ['matcha_pl_t4.onnx', 'matcha_pl_t2.onnx'];   // [AGENT-EXP] 2026-11-25: model z jednego pliku
 const ENC_ALT = { 'encoder_sdp_int8.onnx': 'encoder_int8.onnx', 'encoder_sdp.onnx': 'encoder.onnx' };

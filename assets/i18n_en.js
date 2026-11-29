@@ -249,7 +249,10 @@ self.ML_I18N_EN = {
     "Nagrywanie / zapas do przodu": "Recording / look-ahead buffer",
     "na bieżąco": "live",
     "💾 Zapisz bufor filmu": "💾 Save video buffer",
-    "Zapisuje nagrane kwestie tego filmu z pamięci RAM do jednego pliku .zip w Pobranych (każda kwestia osobno + spis czasów + napisy .srt)": "Saves this video's recorded lines from RAM into one .zip in Downloads (each line separately + timing list + .srt subtitles)",
+    "📂 Wczytaj bufor filmu": "📂 Load video buffer",   // [AGENT-EXP] 2026-11-29
+    "Wczytuje zapisany wcześniej plik .zip z kwestiami — lektor przeczyta film z tych nagrań zamiast nagrywać od nowa (ten sam głos)": "Loads a previously saved .zip of lines — the narrator reads the video from these recordings instead of synthesizing again (same voice)",
+    "wczytuję…": "loading…",
+    "Zapisuje nagrane kwestie tego filmu z pamięci RAM do jednego pliku .zip w wybranym folderze (każda kwestia osobno + spis czasów + napisy .srt)": "Saves this video's recorded lines from RAM into one .zip in a folder you choose (each line separately + timing list + .srt subtitles)",
     "zapisuję…": "saving…",
     "MB → Pobrane": "MB → Downloads",
     "nie udało się": "failed",
@@ -529,6 +532,7 @@ self.ML_I18N_EN = {
     "Audio Focus — druga karta uciszana": "Audio focus — the other tab is muted",
     "Wyciszaj kartę w tle": "Mute the background tab",
     "Gdy przełączysz okno lub kartę": "When you switch windows or tabs",
+    "Gdy przełączysz okno lub kartę. Odznacz = czytaj poza kartą (lektor mówi dalej na Netflixie, YouTube i innych stronach)": "When you switch windows or tabs. Untick = read outside the tab (the narrator keeps talking on Netflix, YouTube and other sites)",   // [AGENT-EXP] 2026-11-29
     "Pauzuj film razem z lektorem": "Pause the video together with the narrator",
     "Film czeka, aż lektor skończy kwestię": "The video waits until the narrator finishes the line",
     "Czytaj zawsze do końca": "Always read to the end",   // [AGENT-EXP] 2026-10-22
@@ -722,6 +726,10 @@ self.ML_I18N_EN = {
     "Translator / Prompt API z chrome://components": "Translator / Prompt API from chrome://components",
     "Własny prompt / instrukcja": "Custom prompt / instruction",
     "Zawartość / wynik": "Content / result",
+    "📺 Napisy z filmu na żywo": "📺 Live subtitles from the video",
+    "⏹ Zakończ podgląd (napisy zostaną w polu)": "⏹ Stop preview (subtitles stay in the field)",
+    "Szukam karty z filmem…": "Looking for the video tab…",
+    "⏳ Brak wczytanych napisów — włącz film z lektorem (YouTube, Netflix, inne). Sprawdzam co sekundę…": "⏳ No subtitles loaded — play a video with the reader (YouTube, Netflix, others). Checking every second…",
     "Tutaj pojawią się wczytane napisy lub wynik tłumaczenia…": "Loaded subtitles or the translation result will appear here…",
     "🤖 Tłumacz": "🤖 Translate",
     "⬇ Pobierz .srt": "⬇ Download .srt",

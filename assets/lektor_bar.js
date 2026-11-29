@@ -3,6 +3,7 @@
 //   1) 6 px — kwestie na osi czasu: pomarańczowa = dźwięk gotowy, zielona = lektor już przeczytał,
 //      jasnoszara = tekst jest, dźwięku nie ma, ciemna = czeka na tłumaczenie; biała kreska = teraz.
 //   2) 5 px — PASEK POSTĘPU Z BUFOREM: białe = obejrzane, pomarańczowe = przygotowane do przodu, ciemne = brak.
+// [AGENT-EXP] 2026-11-29: na warstwie 1 CZERWONE = miejsca, gdzie cenzor wyciszy przekleństwo (status().marks).
 // Po prawej: „07:54 · 🔊 zapas 2:31 / 7:00 · 480/668”, po lewej źródło napisów (📍) i cenzor (🔇).
 // Ten sam obrazek czyta popup (wiadomość `LEKTOR_BAR_SNAP`) — jedno źródło prawdy o zapasie: klucze NAGRANEGO
 // dźwięku z pamięci lektora (nie „zamówienia” do syntezy, które mogą jeszcze nie mieć pliku).
@@ -366,7 +367,10 @@
         // [FIX 2026-11-22] ostry obraz przy skalowaniu Windows 125–150 % (devicePixelRatio)
         var dpr = Math.min(4, Math.max(1, window.devicePixelRatio || 1));
         var narrow = W < 420;   // [FIX 2026-11-22] mały odtwarzacz — krótsza etykieta, bez „📍 źródła”
-        var sig = W + '|' + dpr + '|' + off + '|' + list.length + '|' + s.ready + '|' + s.rec + '|' + s.aheadN + '|' + Math.round(now / 250)
+        // [AGENT-EXP] 2026-11-29: 🔇 wyciszenia cenzora (z cenzor_bridge co 1,5 s); czasy mają już przesunięcie napisów
+        var marks = [];
+        try { var cz = window.__LEKTOR_CENSOR__; if (cz && cz.on && Array.isArray(cz.marks)) marks = cz.marks; } catch (e) {}
+        var sig = marks.length + '|' + (marks.length ? marks[0][0] + '-' + marks[marks.length - 1][1] : '') + '|' + W + '|' + dpr + '|' + off + '|' + list.length + '|' + s.ready + '|' + s.rec + '|' + s.aheadN + '|' + Math.round(now / 250)
             + '|' + (stats ? stats.skipped10m + '/' + stats.lagAvgMs : '') + '|' + limitMs + '|' + (d.soft ? 's' : (d.live ? 'l' : ''));
         if (sig === lastSig) return;
         lastSig = sig;
@@ -387,6 +391,12 @@
             g.fillStyle = COL[s.st[i]];
             g.fillRect(x, 0, w, CUE);
         }
+        // [AGENT-EXP] 2026-11-29: czerwone = tu cenzor wyciszy dźwięk (min. 2 px, żeby krótkie słowo było widać)
+        g.fillStyle = '#ff2a2a';
+        for (i = 0; i < marks.length; i++) {
+            var mx = (marks[i][0] * 1000 / durMs) * W;
+            g.fillRect(mx, 0, Math.max(2, ((marks[i][1] - marks[i][0]) * 1000 / durMs) * W), CUE);
+        }
         // warstwa 2: postęp odtwarzania + BUFOR (białe = obejrzane, pomarańczowe = zapas, ciemne = brak)
         var py = CUE, ph = H - CUE, px = Math.min(W, Math.max(0, (now / durMs) * W));
         g.fillStyle = 'rgba(0,0,0,.55)';
@@ -401,15 +411,17 @@
         var extra = '';   // [FIX 2026-11-02] opóźnienie lektora i pominięte kwestie (wcześniej pomijanie było ciche)
         if (!narrow && stats && stats.lagAvgMs != null && stats.lagAvgMs > 400) extra += ' · ⏱ ' + sec(stats.lagAvgMs);
         if (!narrow && stats && stats.skipped10m) extra += ' · ⏭ ' + stats.skipped10m;
+        // [AGENT-EXP] 2026-11-29: obok pozycji „ile zostało” — Netflix przy swoim pasku pokazuje czas DO KOŃCA, nie od początku
+        var pos = clock(now) + ' (−' + clock(durMs - now) + ')';
         if (d.soft) {
-            lbl.textContent = clock(now) + ' · ⏳ napisy się wczytują';
+            lbl.textContent = pos + ' · ⏳ napisy się wczytują';
         } else if (d.live && !list.length) {
             // [FIX 2026-11-16] czytanie z EKRANU: przyszłości nie znamy — sama pozycja, źródło obok (📍)
-            lbl.textContent = '🎙 czytam z ekranu · ' + clock(now) + extra;
+            lbl.textContent = '🎙 czytam z ekranu · ' + pos + extra;
         } else {
             // [AGENT-EXP] 2026-11-16: krótko — pozycja, zapas i limit. Licznik „gotowe/wszystkie” tylko tam, gdzie
             // naprawdę jest tłumaczenie (na Netflixie wszystkie kwestie mają tekst, więc 668/668 to szum).
-            lbl.textContent = clock(now) + ' · 🔊 zapas ' + mmss(s.aheadEnd - now) + (limitMs > 0 ? ' / ' + mmss(limitMs) : '')
+            lbl.textContent = pos + ' · 🔊 zapas ' + mmss(s.aheadEnd - now) + (limitMs > 0 ? ' / ' + mmss(limitMs) : '')
                 + (d.noTranslate || narrow ? '' : ' · ' + s.ready + '/' + list.length) + extra;
         }
         var src = null;

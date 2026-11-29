@@ -217,11 +217,17 @@
       } catch (e) { res(''); }
     });
   }
+  // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą” = odznaczone „Wyciszaj kartę w tle”
+  var lowcaReadBg = false;
+  try {
+    chrome.storage.local.get('autoMuteHidden', function (r) { lowcaReadBg = !!r && r.autoMuteHidden === false; });
+    chrome.storage.onChanged.addListener(function (ch, a) { if (a === 'local' && ch.autoMuteHidden) lowcaReadBg = ch.autoMuteHidden.newValue === false; });
+  } catch (e) {}
   window.addEventListener('message', function (ev) {
     try {
       var d = ev && ev.data;
       if (!d || !d.__lowca_ocr_say || ev.source !== window) return;
-      if (!ocrLektorOn || document.visibilityState !== 'visible') return;
+      if (!ocrLektorOn || (document.visibilityState !== 'visible' && !lowcaReadBg)) return;   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
       var text = String(d.__lowca_ocr_say.text || '').replace(/\s*\n\s*/g, ' ').replace(/\s+/g, ' ').trim();
       if (!text) return;
       var lang = String(d.__lowca_ocr_say.lang || '');

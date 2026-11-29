@@ -337,7 +337,7 @@ if (!('__lektorBufPauza' in window)) {
                 stopLoop();
                 return;
             }
-            var wTle = document.visibilityState !== 'visible';   // [AGENT-EXP] karta w tle: tylko buforowanie
+            var wTle = !(window.__LektorSched && window.__LektorSched.visibleOrBg ? window.__LektorSched.visibleOrBg() : document.visibilityState === 'visible');   // [AGENT-EXP] karta w tle: tylko buforowanie (2026-11-29: chyba że „Czytaj poza kartą”)
             if (wTle && window.__lektorBufTlo === false) return;
             if (!video.isConnected || (video.currentSrc || video.src) !== videoSrc) { stop(); return; } // inny film
             var ownPauza = video.paused;   // [AGENT-EXP] pauza: tylko buforowanie, bez czytania

@@ -547,7 +547,7 @@
 
     // ---------- pętla ----------
     async function tick() {
-        if (!st.on || st.busy || st.finding || document.visibilityState !== 'visible') return;   // [AGENT-EXP] st.finding = 🎯 szuka napisów
+        if (!st.on || st.busy || st.finding || !(window.__LektorSched && window.__LektorSched.visibleOrBg ? window.__LektorSched.visibleOrBg() : document.visibilityState === 'visible')) return;   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”   // [AGENT-EXP] st.finding = 🎯 szuka napisów
         const v = bigVideo(); if (!v || v.readyState < 2 || v.paused || v.ended) return;
         if (st.auto) {   // [AGENT-EXP] 🎯 auto-ramka: długo (czas odtwarzania) nic nie przeczytane → szukaj napisów jeszcze raz
             const now = Date.now();

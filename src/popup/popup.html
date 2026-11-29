@@ -147,6 +147,14 @@
             <div class="card-head"><b>💾 Buforowanie</b></div>
             <label class="check" style="margin-top:0;"><input type="checkbox" id="bufPauzaCheck" checked> Buforuj przy zatrzymanym filmie (po starcie czyta od razu z bufora)</label>
             <label class="check" title="Gdy przejdziesz na inną kartę, lektor dalej nagrywa kwestie do bufora (nie czyta na głos). Karta z filmem nie zostanie uśpiona przez Chrome."><input type="checkbox" id="bufTloCheck" checked> Buforuj w tle (inna karta) — karta nie jest usypiana</label>
+            <!-- [AGENT-EXP] 2026-11-29: zapis/wczytanie bufora przeniesione tu z karty „Nagrywanie / zapas do przodu” -->
+            <div class="btn-row" style="flex-wrap:wrap;">
+                <button id="saveBufferBtn" class="btn ok small" type="button" style="flex:0 0 auto;" title="Zapisuje nagrane kwestie tego filmu z pamięci RAM do jednego pliku .zip w wybranym folderze (każda kwestia osobno + spis czasów + napisy .srt)">💾 Zapisz bufor filmu</button>
+                <!-- [AGENT-EXP] 2026-11-29: wczytanie zapisanego ZIP-a z powrotem do pamięci lektora (dysk 30 dni) -->
+                <button id="loadBufferBtn" class="btn small" type="button" style="flex:0 0 auto;" title="Wczytuje zapisany wcześniej plik .zip z kwestiami — lektor przeczyta film z tych nagrań zamiast nagrywać od nowa (ten sam głos)">📂 Wczytaj bufor filmu</button>
+                <input type="file" id="loadBufferInput" accept=".zip" hidden>
+                <span class="footnote" id="saveBufferInfo" style="margin:0;align-self:center;"></span>
+            </div>
         </div>
 
         <div class="card" data-mod="predkosc">
@@ -194,10 +202,6 @@
                 <div class="footnote ok" id="recTelemetry">—</div>
                 <div class="footnote scroll pre" id="recLog">—</div>
             </details>
-            <div class="btn-row">
-                <button id="saveBufferBtn" class="btn ok small" type="button" style="flex:0 0 auto;" title="Zapisuje nagrane kwestie tego filmu z pamięci RAM do jednego pliku .zip w Pobranych (każda kwestia osobno + spis czasów + napisy .srt)">💾 Zapisz bufor filmu</button>
-                <span class="footnote" id="saveBufferInfo" style="margin:0;align-self:center;"></span>
-            </div>
         </div>
 
         <div class="card" data-mod="pasek">
@@ -452,6 +456,7 @@
     <script src="./layout_shared.js"></script>
     <script src="./popup_layout.js"></script>
 
+    <script src="./engine_dropdown.js"></script><!-- [AGENT-EXP] 2026-11-29: lista silnika — wybór tylko klikiem -->
     <script type="module" src="./popup.js"></script>
     <script type="module" src="../../glos/popup_glos.js"></script>
 </body>

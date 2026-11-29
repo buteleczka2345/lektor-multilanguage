@@ -1,4 +1,4 @@
-# Multilektor 3.7.3
+# Multilektor 3.7.4
 
 Rozszerzenie do przeglądarek Chrome / Edge (Manifest V3), które **czyta napisy z filmów i seriali głosem lektora** (text-to-speech), dzięki czemu możesz słuchać tłumaczenia zamiast go czytać na ekranie.
 

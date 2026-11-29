@@ -796,7 +796,7 @@ if (!('__lektorBufPauza' in window)) {
     // --- Glowna petla skanu (STRONA GLOWNA; w EMBED dispatch wyzej) ---
     function scanImmersiveSubtitles() {
         if (!enabled || engine !== 'offline') return;
-        if (document.visibilityState !== 'visible') return; // karta w tle: zero wyszukiwania
+        if (document.visibilityState !== 'visible' && opt('autoMuteHidden', true)) return; // karta w tle: zero wyszukiwania   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
         if (IS_EMBED) { embedScan(); return; }
         if (isPolishVideo()) { stopSpeechSilently(); applyDuck(); return; }   // [AGENT-EXP] 2026-10-27: applyDuck przy polskim = przywróć głośność // OPTIONS-PAGE
         muteHoverPreview();
@@ -837,7 +837,7 @@ if (!('__lektorBufPauza' in window)) {
     var SCAN_MIN_MS = 100, lastScanAt = 0, scanTimer = null;
     function requestScan() {
         if (!enabled || scanTimer) return;
-        if (document.visibilityState !== 'visible') return; // karta w tle: zero wyszukiwania
+        if (document.visibilityState !== 'visible' && opt('autoMuteHidden', true)) return; // karta w tle: zero wyszukiwania   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
         var wait = Math.max(0, SCAN_MIN_MS - (Date.now() - lastScanAt));
         scanTimer = setTimeout(function () {
             scanTimer = null;
@@ -871,7 +871,7 @@ if (!('__lektorBufPauza' in window)) {
         if (subScreenOnly) return false;   // [AGENT-EXP] 2026-11-14: tryb „tylko z ekranu” — plik jest, ale czyta ekran
         return ttSubs.length > 0 && (IS_EMBED || USE_TIMEDTEXT);
     }
-    function wantScan() { return enabled && document.visibilityState === 'visible' && !fullSubsActive(); }
+    function wantScan() { return enabled && (document.visibilityState === 'visible' || !opt('autoMuteHidden', true)) && !fullSubsActive(); }   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
     var lastWantScan = null;
     setInterval(function () { // tani strażnik stanu (bez dotykania DOM): przełącza skan tylko przy zmianie
         var w = wantScan();
@@ -883,7 +883,7 @@ if (!('__lektorBufPauza' in window)) {
     // Karta w tle: odłącz obserwatora i pętlę (zero pracy); powrót na kartę: podłącz od nowa.
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible') { initZeroLagObserver(); ttMaybeReload(); }
-        else {
+        else if (opt('autoMuteHidden', true)) {   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
             if (observer) observer.disconnect();
             if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
             if (scanTimer) { clearTimeout(scanTimer); scanTimer = null; }
@@ -1214,7 +1214,7 @@ if (!('__lektorBufPauza' in window)) {
         if (fileTimer) return;
         fileTimer = setInterval(function () {
             if (!enabled || fileSubs.length === 0) return;
-            var wTle = document.visibilityState !== 'visible';   // [AGENT-EXP] karta w tle: tylko buforowanie
+            var wTle = !(window.__LektorSched && window.__LektorSched.visibleOrBg ? window.__LektorSched.visibleOrBg() : document.visibilityState === 'visible');   // [AGENT-EXP] karta w tle: tylko buforowanie (2026-11-29: chyba że „Czytaj poza kartą”)
             if (wTle && window.__lektorBufTlo === false) return;
             var v = getVideo();
             if (!v) return;
@@ -1433,7 +1433,7 @@ if (!('__lektorBufPauza' in window)) {
 
     // Bramka: strona główna szanuje USE_TIMEDTEXT; EMBED ładuje oś czasu ZAWSZE (plan A podglądu).
     function ttMaybeReload() {
-        if (!IS_EMBED && document.visibilityState !== 'visible') return; // karta w tle: nic nie robimy
+        if (!IS_EMBED && document.visibilityState !== 'visible' && opt('autoMuteHidden', true)) return; // karta w tle: nic nie robimy   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
         if (optAsleepNow()) return;   // [FIX 2026-11-02] 📋 domena poza listą: bez pobierania i tłumaczenia napisów
         try { var _pv = ttGetVideoId(); if (_pv) optCheckPolish(_pv); } catch (e) {} // OPTIONS-PAGE
         if (!IS_EMBED) USE_TIMEDTEXT = calcTimedtext(); // nowy film = koniec trybu „na żądanie”
@@ -1802,7 +1802,7 @@ if (!('__lektorBufPauza' in window)) {
         if (ttTimer) return;
         ttTimer = setInterval(function () {
             if (!enabled || ttSubs.length === 0) return;
-            var wTle = document.visibilityState !== 'visible';   // [AGENT-EXP] karta w tle: tylko buforowanie
+            var wTle = !(window.__LektorSched && window.__LektorSched.visibleOrBg ? window.__LektorSched.visibleOrBg() : document.visibilityState === 'visible');   // [AGENT-EXP] karta w tle: tylko buforowanie (2026-11-29: chyba że „Czytaj poza kartą”)
             if (wTle && window.__lektorBufTlo === false) return;
             if (!IS_EMBED && fileSubs.length) return; // plik ma pierwszeństwo (tylko strona główna)
             var v = getVideo();
