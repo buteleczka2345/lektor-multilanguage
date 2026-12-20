@@ -178,7 +178,7 @@
     hookOutbound: true,      // to, co strona sama wysyła: XHR.send, fetch(body), WebSocket.send, sendBeacon, postMessage do workera
     hookEncoding: true,      // atob/btoa, TextEncoder, sendBeacon
     hookRTC: true, hookSpeech: true, hookCanvas: true, hookCacheAPI: true, hookWasm: true,
-    injectWorkers: false,    // EKSPERYMENT: wstrzyknij podsłuch fetch/XHR do wnętrza Workerów (może zepsuć strony, które w workerze używają self.location)
+
     inbandCC: true,          // napisy zamknięte CEA-608/708 w obrazie (SEI H.264/HEVC, MPEG-2, AV1, MPEG-TS, ścieżki c608/c708)
     maxVideoBytes: 10 * 1024 * 1024,   // największy segment wideo sprawdzany pod kątem napisów zamkniętych
     sweepAttrs: true,        // przejrzyj atrybuty data-*/title/alt/aria-label wszystkich elementów (porcjami, w bezczynności)
@@ -191,7 +191,6 @@
     ocrLang: '',             // np. 'pol+eng'; puste = języki przeglądarki + angielski
     ocrRegion: [0, 0.62, 1, 0.38],   // część kadru do czytania: [x, y, szerokość, wysokość] w ułamkach
     ocrIntervalMs: 500, ocrMinConf: 55, ocrThreshold: 0,   // 0 = próg jasności automatycznie
-    ocrBase: '',             // własny katalog z plikami Tesseract.js (zamiast CDN jsDelivr)
     useWorker: true,         // ciężkie parsowanie (duże pliki, segmenty wideo, MKV) w osobnym wątku — strona się nie zacina
     workerMinBytes: 256 * 1024,   // od jakiego rozmiaru tekst napisów idzie do wątku roboczego
     cpuBudgetMs: 60,         // ile ms na sekundę mogą zająć analizy w tle (okno, magazyny, JSON.parse); sieć ma pierwszeństwo
@@ -1498,7 +1497,33 @@
     if (it.auto) s -= 15;
     if (it.url && ytThisVideo(it.url)) s += 40;   // [AGENT-EXP] 2026-10-22: ścieżka bieżącego filmu YouTube przed resztą
     if (it.forced) s -= 25;
+    // [AGENT-EXP] 2026-12-12: 📌 ten sam plik > to, co na ekranie > to samo źródło (np. inne pliki z fbcdn.net)
+    if (pinUrl && it.url === pinUrl) s += 1000;
+    if (fbIsOther(it)) s -= 2000;   // [AGENT-EXP] 2026-12-12: napisy innego filmu na koniec listy
+    if (fbIsCurrent(it)) s += 600 + (fbMain.has(String(it.url).split('?')[0]) ? 60 : 0);   // oryginał przed tłumaczeniami FB   // [AGENT-EXP] 2026-12-12: Facebook — napisy oglądanego filmu (nr filmu z danych strony)
+    else if (pinSig && srcSig(it) === pinSig) s += 300;
+    try { const sc = screenLines(); if (sc.length >= 3 && it.cues && it.cues.length && screenMatch(it, sc).pct >= 60) s += 400; } catch (e) {}
     return s;
+  }
+  // [AGENT-EXP] 2026-12-12: „podpis” źródła napisów, ten sam dla kolejnych filmów strony: domena serwera (2 ostatnie
+  // człony) + ścieżka bez nazwy pliku, cyfry → # (np. fbcdn.net/v/t#.#-#). Bez adresu: rodzaj + warstwa + format.
+  var pinSig = '', pinUrl = '';
+  // znalezisko oznaczone 📌: ten sam plik, a gdy go nie ma (następny film) — najlepsze z tego samego źródła
+  function pinnedItem() {
+    if (!pinSig && !pinUrl) return null;
+    const l = sortedItems();
+    return l.find(function (it) { return pinUrl && it.url === pinUrl; }) || l.find(function (it) { return pinSig && srcSig(it) === pinSig; }) || null;
+  }
+  function srcSig(it) {
+    if (!it) return '';
+    if (it.url) try {
+      const u = new URL(it.url, location.href);
+      if (/^https?:$/.test(u.protocol)) {
+        const dir = u.pathname.split('/').slice(0, -1).join('/');
+        return (u.hostname.split('.').slice(-2).join('.') + dir).replace(/\d+/g, '#');
+      }
+    } catch (e) {}
+    return (it.kind || 'mem') + '|' + Array.from(it.layers || []).join(',') + '|' + (it.format || '');
   }
   function sortedItems() { return Array.from(store.items.values()).sort(function (a, b) { return score(b) - score(a) || b.touched - a.touched; }); }
   function bestItem() { const l = sortedItems(); return l.length ? l[0] : null; }
@@ -1643,7 +1668,74 @@
   // Wyłuskiwanie adresów napisów z dowolnego tekstu (np. kodu skryptu w <script>)
   const RX_URL_ABS = new RegExp('(?:https?:)?//[^\\s"\'<>`\\\\)(,;]+?\\.(?:' + SUB_EXT + ')(?:\\?[^\\s"\'<>`\\\\)]*)?(?=$|["\'\\s<>`\\\\),;])', 'gi');
   const RX_URL_REL = new RegExp('["\'](/[^\\s"\'<>`\\\\]+?\\.(?:' + SUB_EXT + ')(?:\\?[^\\s"\'<>`\\\\]*)?)["\']', 'gi');
+  // [AGENT-EXP] 2026-12-12: Facebook — dane strony / GraphQL mają obiekty {"__typename":"Video","id":"<nr>",…,"captions_url":"…srt"}
+  // (także w video_available_captions_locales). Zapamiętujemy nr filmu → adresy napisów; score() wybiera napisy OGLĄDANEGO filmu.
+  const IS_FB = /(^|\.)facebook\.com$/i.test(location.hostname);
+  const fbCaps = new Map();   // nr filmu → Set(adresów napisów)
+  const fbCapUrl = new Map(); // adres napisów (bez podpisu) → nr filmu
+  const fbInfo = new Map();    // adres napisów → dane znaleziska (do ponownego dodania)
+  const fbMain = new Set();    // adresy (bez podpisu) napisów ORYGINALNYCH; reszta = automatyczne tłumaczenia Facebooka
+  function fbIndex(text) {
+    if (!IS_FB || !text || text.indexOf('captions_url') === -1) return;
+    const t = text.indexOf('\\') !== -1 ? text.replace(/\\u0026/gi, '&').replace(/\\\//g, '/') : text;
+    const re = /"captions_url":"(https?:[^"]+)"/g; let m;
+    while ((m = re.exec(t))) {
+      const back = t.slice(Math.max(0, m.index - 20000), m.index);
+      // najpewniej: permalink_url tuż przed captions_url (…/videos/<nr>); inaczej "id" pierwszy po ostatnim "__typename":"Video"
+      const pl = back.slice(-1500).match(/"permalink_url":"[^"]*\/(?:videos|reel)\/(\d+)[^"]*"(?![\s\S]*"permalink_url")/);
+      const k = back.lastIndexOf('"__typename":"Video"');
+      const tm = k >= 0 ? back.slice(k).match(/"id":"(\d+)"/) : null;
+      const id = (pl && pl[1]) || (tm && tm[1]) || '';
+      if (!id) continue;
+      if (!fbCaps.has(id)) fbCaps.set(id, new Set());
+      fbCaps.get(id).add(m[1]);
+      const base = m[1].split('?')[0];
+      fbCapUrl.set(base, id);
+      // główny "captions_url" filmu = oryginał; wpisy w video_available_captions_locales mają po adresie "locale":"xx_YY"
+      // (2026-12-12: rolka z 10 plikami = oryginał en + 9 tłumaczeń FB, wszystkie z tego samego folderu fbcdn)
+      const lm = t.slice(re.lastIndex, re.lastIndex + 300).match(/^[^{}]*?"locale":"([a-z]{2,3})_?([A-Za-z]*)"/);
+      if (!lm) fbMain.add(base);
+      const orig = fbMain.has(base);
+      const info = { url: m[1], layer: 'JSON', strong: true, lang: lm ? lm[1] : '', auto: !orig,
+        label: 'Facebook: film ' + id + (orig ? ' — oryginał' : ' — tłumaczenie FB'), note: 'napisy filmu ' + id + ' z danych strony' };
+      fbInfo.set(m[1], info);   // po przejściu na ten film (reset bufora Łowcy) dokładamy je z powrotem
+      addItem(info);
+    }
+  }
+  // nr oglądanego filmu: z adresu (/reel/, /videos/, ?v=) albo z linku przy grającym <video> (tablica)
+  let fbCur = { at: 0, id: '' };   // wynik na 0,5 s — score() woła to przy każdym porównaniu w sortowaniu
+  function fbCurrentId() {
+    if (!IS_FB) return '';
+    if (Date.now() - fbCur.at < 500) return fbCur.id;
+    fbCur = { at: Date.now(), id: fbCurrentIdNow() };
+    return fbCur.id;
+  }
+  function fbCurrentIdNow() {
+    const m = location.href.match(/\/(?:reel|videos)\/(\d+)|[?&]v=(\d+)/);
+    if (m) return m[1] || m[2];
+    try {
+      const vids = Array.from(document.querySelectorAll('video'));
+      const v = vids.find(function (x) { return !x.paused; }) || vids[0];
+      for (let el = v, i = 0; el && i < 20; el = el.parentElement, i++) {
+        const a = el.querySelector && el.querySelector('a[href*="/videos/"], a[href*="/reel/"], a[href*="/watch/?v="]');
+        if (a) { const mm = a.href.match(/\/(?:reel|videos)\/(\d+)|[?&]v=(\d+)/); if (mm) return mm[1] || mm[2]; }
+      }
+    } catch (e) {}
+    return '';
+  }
+  // [AGENT-EXP] 2026-12-12: napisy INNEGO filmu (np. sąsiedniej rolki z danych strony) — nigdy do lektora
+  function fbIsOther(it) {
+    if (!IS_FB || !it || !it.url) return false;
+    const id = fbCapUrl.get(String(it.url).split('?')[0]), cur = id ? fbCurrentId() : '';
+    return !!id && !!cur && id !== cur;
+  }
+  function fbIsCurrent(it) {
+    if (!IS_FB || !it || !it.url) return false;
+    const id = fbCapUrl.get(String(it.url).split('?')[0]);
+    return !!id && id === fbCurrentId();
+  }
   function extractUrlsFromText(text, layer, base) {
+    fbIndex(text);
     if (!RX.subExtLoose.test(text)) return 0;
     const t = text.indexOf('\\') !== -1 ? text.replace(/\\u0026/gi, '&').replace(/\\\//g, '/') : text;
     let n = 0, m;
@@ -2071,6 +2163,7 @@
     return analyzeObject(obj, layer, { base: url || undefined, srcUrl: url || '', maxNodes: 25000, budget: 40, prio: prio });
   }
   function handleText(text, url, ct, layer, level) {
+    if (text) fbIndex(text);   // [AGENT-EXP] 2026-12-12: Facebook nr filmu → napisy
     if (!text) { if (level === 2 && url && (RX.subExt.test(url) || RX.ytTimed.test(url))) addItem({ url: url, layer: layer, strong: true }); return; }
     const fmt = sniffFormat(text);
     if (fmt === 'm3u8') return handleM3U8(text, url, layer);
@@ -2229,6 +2322,7 @@
     const wrapped = function parse(text) {
       const res = orig.apply(this, arguments);
       if (!SESJA) return res;
+      try { if (IS_FB && typeof text === 'string' && text.indexOf('captions_url') !== -1) setTimeout(function () { try { fbIndex(text); } catch (e) {} }, 0); } catch (e) {}   // [AGENT-EXP] 2026-12-12
       try {
         if (typeof text === 'string' && text.length >= 200 && text.length <= 6000000 && res && typeof res === 'object' &&
             (RX.jsonHint.test(text) || (text.length > 600 && RX.cueA.test(text) && RX.cueB.test(text) && RX.cueC.test(text)))) {
@@ -2433,42 +2527,11 @@
   function inspectOutbound(body, url, layer) { afterSend(outboundPrep(body, url, layer)); }
 
 
-  // ── Worker / SharedWorker: podsłuch komunikatów z workera (opcjonalnie: wstrzyknięcie podsłuchu fetch/XHR do środka) ──
+  // ── Worker / SharedWorker: podsłuch komunikatów z workera ──
   const ownWorkerUrls = new Set();
-  function workerHook(base) { // ta funkcja jest serializowana i uruchamiana WEWNĄTRZ workera; base = prawdziwy adres skryptu workera
-    try {
-      // worker startuje z adresu blob:, więc względne adresy trzeba rozwiązywać względem oryginalnego skryptu
-      const abs = function (u) { try { return (typeof u === 'string' || (u && u.href)) ? new URL(String(u.href || u), base).href : u; } catch (e) { return u; } };
-      const fixCtor = function (name) { const C = self[name]; if (typeof C !== 'function' || typeof Proxy !== 'function') return; try { self[name] = new Proxy(C, { construct: function (t, a, nt) { a = [].slice.call(a); if (a.length) a[0] = abs(a[0]); return Reflect.construct(t, a, nt); } }); } catch (e) {} };
-      ['Request', 'EventSource', 'WebSocket', 'Worker'].forEach(fixCtor);
-      if (typeof self.importScripts === 'function') { const oi = self.importScripts; self.importScripts = function () { return oi.apply(self, [].map.call(arguments, abs)); }; }
-      const send = function (o) { try { o.__ush = 'w'; self.postMessage(o); } catch (e) {} };
-      const SUB = /WEBVTT|-->|<tt[\s>]|\[Script Info\]|Scenarist_SCC|<SAMI|"(?:cues?|captions?|subtitles?|events|segments)"\s*:|tStartMs/;
-      const URLRX = /\.(?:vtt|srt|ttml2?|dfxp|ass|ssa|sbv|smi|sami|lrc|scc|stl)(?:[?#]|$)|timedtext|subtitle|caption|transcript/i;
-      const peek = function (res, url) {
-        try {
-          const ct = String(res.headers.get('content-type') || ''); if (/^(image|font|audio|video)\//i.test(ct)) return;
-          if (+(res.headers.get('content-length') || 0) > 4e6) return;
-          res.clone().text().then(function (t) { if (t && t.length > 8 && t.length < 4e6 && (SUB.test(t.slice(0, 4000)) || URLRX.test(url))) send({ url: String(url), ct: ct, text: t }); }, function () {});
-        } catch (e) {}
-      };
-      if (self.fetch) { const of = self.fetch; self.fetch = function (i) { const a = [].slice.call(arguments); if (typeof a[0] === 'string' || (a[0] && a[0].href && !a[0].url)) a[0] = abs(a[0]); const p = of.apply(this, a); try { const u = typeof a[0] === 'string' ? a[0] : ((a[0] && a[0].url) || String(a[0])); p.then(function (r) { peek(r, u); }, function () {}); } catch (e) {} return p; }; }
-      if (self.XMLHttpRequest) { const X = self.XMLHttpRequest.prototype, oo = X.open; X.open = function (m, u) { const a = [].slice.call(arguments); a[1] = abs(u); const uu = String(a[1]); this.addEventListener('load', function () { try { if ((this.responseType === '' || this.responseType === 'text') && this.responseText && this.responseText.length < 4e6) { const t = this.responseText; if (SUB.test(t.slice(0, 4000)) || URLRX.test(uu)) send({ url: uu, ct: '', text: t }); } } catch (e) {} }); return oo.apply(this, a); }; }
-    } catch (e) {}
-  }
-  function injectWorkerArgs(args) {
-    const raw = args[0]; const abs = toAbs(String(raw && raw.href ? raw.href : raw));
-    if (!abs || !sameOrigin(abs) || /^(blob|data):/.test(abs)) return args;
-    const mod = !!(args[1] && args[1].type === 'module');
-    const code = '(' + workerHook.toString() + ')(' + JSON.stringify(abs) + ');\n' + (mod ? 'import(' + JSON.stringify(abs) + ');' : 'importScripts(' + JSON.stringify(abs) + ');');
-    const mk = O.createObjectURL || W.URL.createObjectURL; const u = mk.call(W.URL, new W.Blob([code], { type: 'text/javascript' }));
-    ownWorkerUrls.add(u);
-    return [u].concat([].slice.call(args, 1));
-  }
   function onWorkerMessage(ev, url, nm) {
     if (!SESJA) return;
     const d = ev.data;
-    if (d && typeof d === 'object' && d.__ush === 'w') { try { ev.stopImmediatePropagation(); } catch (e) {} if (typeof d.text === 'string') handleText(d.text, d.url || url, String(d.ct || ''), 'Worker', 1); return; }
     inspectPayload(d, nm, url);
   }
   function proxyCtor(name, onConstruct) {
@@ -2482,7 +2545,7 @@
     } catch (e) { return false; }
   }
   function hookWorkers() {
-    proxyCtor('Worker', { before: function (args) { return CFG.injectWorkers ? injectWorkerArgs(args) : args; }, after: function (inst, args) { const u = String(args[0] && args[0].href ? args[0].href : args[0] || ''); inst.addEventListener('message', function (ev) { try { onWorkerMessage(ev, u, 'Worker'); } catch (e) {} }); } });
+    proxyCtor('Worker', { after: function (inst, args) { const u = String(args[0] && args[0].href ? args[0].href : args[0] || ''); inst.addEventListener('message', function (ev) { try { onWorkerMessage(ev, u, 'Worker'); } catch (e) {} }); } });
     proxyCtor('SharedWorker', { after: function (inst, args) { const u = String(args[0] && args[0].href ? args[0].href : args[0] || ''); if (inst.port) inst.port.addEventListener('message', function (ev) { try { onWorkerMessage(ev, u, 'Worker'); } catch (e) {} }); } });
   }
   function hookMessages() {
@@ -4127,7 +4190,7 @@
   }
   const uiDirty = throttle(refreshUI, 250);
   // [AGENT-EXP] 2026-11-06: 📌 „Zapamiętaj to źródło” — stan dla tej domeny przychodzi z mostka (chrome.storage),
-  // przycisk jest tylko przy NAJLEPSZYM znalezisku (pierwszy wiersz listy).
+  // [AGENT-EXP] 2026-12-12: przycisk przy KAŻDYM znalezisku; zapamiętane źródło (srcSig) idzie na górę listy i do lektora.
   let pinState = { on: false, label: '' };
   function renderLive() {
     if (!ui.built || !ui.open) return;
@@ -4303,17 +4366,22 @@
       btn('.txt', 'Pobierz sam tekst, bez numerów i czasów', function () { downloadItem(it, 'txt'); }),
       btn('Oryginał', 'Pobierz plik dokładnie w takiej postaci, w jakiej przyszedł z serwera', function () { downloadItem(it, 'raw'); }),
       btn('Kopiuj tekst', 'Skopiuj cały tekst napisów do schowka', function () { copyItem(it); }),
-      isBest ? btn(pinState.on ? '📌 Zapamiętane' : '📌 Zapamiętaj to źródło',
-        pinState.on
+      (function () {
+        const mine = pinState.on && pinnedItem() === it;
+        return btn(mine ? '📌 Zapamiętane' : '📌 Zapamiętaj to źródło',
+        mine
           ? 'Ta strona jest zapamiętana: na każdym filmie napisy brane są z tego źródła automatycznie (lektor czyta, cenzor wycisza). Kliknij, aby wyłączyć.'
-          : 'Zapamiętaj to źródło dla tej strony — następne filmy będą brały z niego napisy automatycznie (lektor czyta, cenzor wycisza).',
+          : 'Zapamiętaj to źródło dla tej strony — lektor od razu przełączy się na te napisy, a następne filmy będą brały napisy z niego automatycznie (lektor czyta, cenzor wycisza).',
         function () {
-          const next = !pinState.on;
-          pinState = { on: next, label: pinState.label || '' };
+          const next = !mine;
+          pinState = { on: next, label: next ? (it.label || '') : '', url: next ? (it.url || '') : '' };
+          pinSig = next ? srcSig(it) : ''; pinUrl = next ? (it.url || '') : '';
           try { W.dispatchEvent(new CustomEvent('ush:pin', { detail: { on: next, url: it.url || '', label: it.label || '' } })); } catch (e) {}
           uiDirty();
-          toast(next ? '📌 Zapamiętane — ta strona bierze napisy z tego źródła automatycznie.' : 'Wyłączone — ta strona nie jest już zapamiętana.', false);
-        }) : null,
+          if (next) sendBest();   // lektor od razu na wybrane napisy
+          toast(next ? '📌 Zapamiętane — lektor czyta te napisy, a ta strona bierze je z tego źródła automatycznie.' : 'Wyłączone — ta strona nie jest już zapamiętana.', false);
+        }, mine ? 's on' : 's');
+      })(),
       it.url && !/^(blob|data):/.test(it.url) ? btn('Kopiuj adres', it.url, function () { copyText(it.url).then(function (ok) { toast(ok ? 'Skopiowano adres pliku.' : 'Przeglądarka zablokowała schowek.'); }); }) : null);
     return h('div', { class: 'it' + (it.strong ? '' : ' weak') },
       h('div', { class: 'r1' }, h('span', { class: 'lang', text: (it.lang || '··').slice(0, 5) }), h('span', { class: 'name', text: name, title: name }), h('span', { class: 'meta', text: meta.join(', ') })),
@@ -4571,13 +4639,14 @@
 
   /* ═══ 18. OCR — napisy wtopione w obraz (EKSPERYMENT; domyślnie wyłączony) ═══
    * Co robi: co ~0,5 s robi zrzut dolnej części <video>, wyciąga jasny tekst, a gdy obraz napisu się zmienił,
-   * rozpoznaje go biblioteką Tesseract.js (ładowaną dopiero po włączeniu, z CDN lub z CFG.ocrBase) i podaje wynik
+   * rozpoznaje go biblioteką Tesseract.js (ładowaną dopiero po włączeniu, tylko z folderu ocr/ rozszerzenia) i podaje wynik
    * jako napisy „na żywo\" (warstwa OCR → panel, zapis z ekranu .srt, zdarzenie ush:cue).
    * Ograniczenia: wideo chronione (DRM, bez CORS) nie pozwala odczytać pikseli; bardzo restrykcyjne CSP może
    * zablokować uruchomienie biblioteki; rozpoznawanie jest przybliżone (zależy od kroju, kontrastu i tła).
    */
   const ocr = { on: false, loading: false, worker: null, lib: null, timer: 0, cv: null, cv2: null, busy: false, sig: null, last: '', status: 'wyłączony', frames: 0, reads: 0, fail: 0 };
-  const OCR_LANGS = dict({ pl: 'pol', en: 'eng', de: 'deu', fr: 'fra', es: 'spa', it: 'ita', pt: 'por', ru: 'rus', uk: 'ukr', cs: 'ces', sk: 'slk', hu: 'hun', ro: 'ron', nl: 'nld', sv: 'swe', tr: 'tur', ja: 'jpn', ko: 'kor', zh: 'chi_sim', ar: 'ara', el: 'ell', bg: 'bul', hr: 'hrv', da: 'dan', fi: 'fin', no: 'nor' });
+  // [AGENT-EXP] 2026-12-16 Chrome Web Store: tylko języki z folderu ocr/ rozszerzenia (nic z internetu)
+  const OCR_LANGS = dict({ pl: 'pol', en: 'eng', de: 'deu', fr: 'fra', es: 'spa', it: 'ita', ru: 'rus', uk: 'ukr', ja: 'jpn', ko: 'kor', zh: 'chi_sim' });
   // [OCR-OFFLINE] Ustawienia OCR zapamiętane dla tej strony (localStorage strony): język i ramka zrzutu.
   const OCR_SAVE_KEY = 'lektor_ocr_v1';
   function ocrSaved() { try { return JSON.parse(W.localStorage.getItem(OCR_SAVE_KEY) || 'null') || {}; } catch (e) { return {}; } }
@@ -4587,8 +4656,7 @@
     if (typeof sv.lang === 'string') CFG.ocrLang = sv.lang;
     if (Array.isArray(sv.region) && sv.region.length === 4 && sv.region.every(function (x) { return typeof x === 'number' && x >= 0 && x <= 1; })) CFG.ocrRegion = sv.region;
   })();
-  // Lista języków do wyboru w panelu. „w paczce” = działa bez internetu (folder ocr/ w rozszerzeniu);
-  // pozostałe pobierają się z internetu przy pierwszym użyciu (potem są w pamięci strony).
+  // Lista języków do wyboru w panelu — wszystkie są w folderze ocr/ rozszerzenia.
   const OCR_PRESETS = [
     ['', 'Automatycznie (języki przeglądarki + angielski)'],
     ['pol', 'Polski — w paczce'],
@@ -4597,9 +4665,9 @@
     ['chi_sim', 'Chiński uproszczony — w paczce'],
     ['chi_tra', 'Chiński tradycyjny — w paczce'],
     ['chi_sim+eng', 'Chiński uproszczony + angielski — w paczce'],
-    ['deu', 'Niemiecki (z internetu)'], ['fra', 'Francuski (z internetu)'], ['spa', 'Hiszpański (z internetu)'],
-    ['ita', 'Włoski (z internetu)'], ['rus', 'Rosyjski (z internetu)'], ['ukr', 'Ukraiński (z internetu)'],
-    ['jpn', 'Japoński (z internetu)'], ['kor', 'Koreański (z internetu)']
+    ['deu', 'Niemiecki — w paczce'], ['fra', 'Francuski — w paczce'], ['spa', 'Hiszpański — w paczce'],
+    ['ita', 'Włoski — w paczce'], ['rus', 'Rosyjski — w paczce'], ['ukr', 'Ukraiński — w paczce'],
+    ['jpn', 'Japoński — w paczce'], ['kor', 'Koreański — w paczce']
   ];
   function ocrLangs() {
     let l = String(CFG.ocrLang || '').split(/[+,\s]+/).filter(Boolean);
@@ -4608,31 +4676,29 @@
   }
   // [OCR-OFFLINE] Adres folderu ocr/ w rozszerzeniu podaje mostek (świat izolowany zna chrome.runtime.getURL).
   function ocrAskBase() {
-    if (CFG.ocrBase) return Promise.resolve(String(CFG.ocrBase));
+    // [AGENT-EXP] 2026-12-14 Chrome Web Store: bez CFG.ocrBase — kod OCR (tesseract.min.js, worker, core) tylko z folderu ocr/ rozszerzenia, nigdy z adresu z ustawień.
+    // [AGENT-EXP] 2026-12-16 Chrome Web Store: przyjmujemy tylko adres folderu ocr/ rozszerzenia — strona nie podstawi swojego.
     if (ocr.base !== undefined) return Promise.resolve(ocr.base);
     return new Promise(function (res) {
       let done = false;
       const fin = function (v) { if (done) return; done = true; W.removeEventListener('message', on); ocr.base = v || ''; res(ocr.base); };
-      const on = function (ev) { try { const d = ev.data; if (d && typeof d.__lowca_ocrbase === 'string') fin(d.__lowca_ocrbase); } catch (e) {} };
+      const on = function (ev) { try { const d = ev.data; if (d && typeof d.__lowca_ocrbase === 'string' && /^chrome-extension:\/\/[a-p]{32}\/ocr$/.test(d.__lowca_ocrbase)) fin(d.__lowca_ocrbase); } catch (e) {} };
       W.addEventListener('message', on);
       try { W.postMessage({ __lowca_ocrbase_req: 1 }, '*'); } catch (e) {}
       setTimeout(function () { fin(''); }, 800);
     });
   }
-  // Pobierz plik silnika/języka: najpierw z paczki (offline), a gdy go tam nie ma — z CDN.
+  // [AGENT-EXP] 2026-12-16 Chrome Web Store: silnik i języki OCR wyłącznie z folderu ocr/ rozszerzenia.
   async function ocrFetch(what, lang) {
-    if (ocr.base) { try { return await fetchBytes(ocrUrl(what, lang, ocr.base)); } catch (e) { dbg('ocr offline brak ' + what + ' ' + (lang || ''), e); } }
-    // [AGENT-EXP] 2026-10-21 (Multilektor, Chrome Web Store): kod silnika OCR WYŁĄCZNIE z paczki rozszerzenia —
-    // z internetu idą tylko dane języków (.traineddata). Sklep odrzuca rozszerzenia uruchamiające kod z serwera.
-    if (what !== 'lang') throw new Error('brak plików silnika OCR w rozszerzeniu (folder ocr/)');
-    return fetchBytes(ocrUrl(what, lang, ''));
+    if (!ocr.base) throw new Error('brak plików OCR w rozszerzeniu (folder ocr/)');
+    return fetchBytes(ocrUrl(what, lang, ocr.base));
   }
   function ocrUrl(what, lang, base) {
-    const b = String(base !== undefined ? base : (CFG.ocrBase || '')).replace(/\/$/, '');
-    if (what === 'lang') return b ? b + '/' + lang + '.traineddata.gz' : 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/' + lang + '/4.0.0_best_int/' + lang + '.traineddata.gz';
+    const b = String(base || '').replace(/\/$/, '');
+    if (!b) return '';
+    if (what === 'lang') return b + '/' + lang + '.traineddata.gz';
     let simd = false; try { simd = W.WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])); } catch (e) {}
     const core = simd ? 'tesseract-core-simd-lstm.wasm.js' : 'tesseract-core-lstm.wasm.js';
-    if (!b) return '';   // [AGENT-EXP] 2026-10-21: kod silnika tylko z folderu ocr/ rozszerzenia (bez CDN)
     if (what === 'core') return b + '/' + core;
     if (what === 'worker') return b + '/worker.min.js';
     return b + '/tesseract.min.js';
@@ -4681,7 +4747,6 @@
     const workerSrc = decodeWith((await ocrFetch('worker')).bytes, 'utf-8');
     const coreSrc = decodeWith((await ocrFetch('core')).bytes, 'utf-8');
     const opts = { workerPath: ocrBlobUrl(workerSrc), corePath: ocrBlobUrl(coreSrc) + '#core.js', workerBlobURL: false, cachePath: 'ush', logger: function () {}, errorHandler: function (e) { dbg('ocr worker', e); } };
-    if (CFG.ocrBase) opts.langPath = String(CFG.ocrBase).replace(/\/$/, '');
     const w = await ocr.lib.createWorker(langs.join('+'), 1, opts);
     try { await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }); } catch (e) {}
     ocr.worker = w; return w;
@@ -4914,7 +4979,11 @@
         if (SESJA || eco.parked) ecoWake('nowy film w odtwarzaczu');   // ręczny „stop” Łowcy zostaje uszanowany
         [400, 1800, 4500].forEach(function (ms) { setTimeout(function () { if (SESJA) scanAll(true); }, ms); });
       }
-      else if (d.cmd === 'pin') { pinState = { on: !!d.on, label: String(d.label || '') }; uiDirty(); }   // [AGENT-EXP] 2026-11-06: 📌 stan z mostka
+      else if (d.cmd === 'pin') {
+        pinState = { on: !!d.on, label: String(d.label || ''), url: String(d.url || '') };
+        pinSig = d.on && d.url ? srcSig({ url: d.url }) : ''; pinUrl = d.on ? String(d.url || '') : '';   // [AGENT-EXP] 2026-12-12
+        uiDirty();
+      }   // [AGENT-EXP] 2026-11-06: 📌 stan z mostka
     } catch (e) {}
   });
   // Najlepsze znalezisko z kwestiami → window.postMessage({__lowca_best}) (structured clone przechodzi między światami).
@@ -4926,6 +4995,7 @@
       const list = sortedItems();
       for (let i = 0; i < list.length && i < 4; i++) {
         const it = list[i];
+        if (fbIsOther(it)) continue;   // [AGENT-EXP] 2026-12-12: Facebook — napisy innego filmu nie idą do lektora
         try { await ensureCues(it); } catch (e) { continue; }
         if (!it.cues || it.cues.length < 5) continue;
         W.postMessage({ __lowca_best: { id: it.id, lang: it.lang || '', label: it.label || '', url: it.url || '', page: String(W.location.href),
@@ -4933,6 +5003,20 @@
         return;
       }
     } catch (e) {} finally { bestBusy = false; }
+  }
+
+  // [AGENT-EXP] 2026-12-12: Facebook — przewinięcie do innego filmu/rolki → lektor dostaje napisy nowego filmu
+  // film bez napisów na FB → lektor czyszczony (ush:reset), żeby nie czytał napisów poprzedniego / sąsiedniego filmu
+  if (IS_FB) {
+    let fbLastId = '';
+    setInterval(function () {
+      if (!SESJA) return;
+      const id = fbCurrentId();
+      if (!id || id === fbLastId) return;
+      fbLastId = id;
+      if (fbCaps.has(id)) { fbCaps.get(id).forEach(function (u) { if (fbInfo.has(u)) addItem(fbInfo.get(u)); }); uiDirty(); sendBest(); }
+      else emit('reset', { page: String(W.location.href) });
+    }, 2000);
   }
 
   // API dla innych skryptów (np. lektora TTS): window.__USH__

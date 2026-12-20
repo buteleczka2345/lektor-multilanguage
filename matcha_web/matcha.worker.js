@@ -23,8 +23,11 @@ async function loadOrt() {
 import { splitSentences } from './zdania.js';   // [AGENT-EXP] 2026-10-24: wspólny z engine.js (dzielenie między workery)
 import { textToIpa, ipaToIds, initPhonemizer } from './cleaner.js';
 import { initEnglish, markEnglish } from './english.js';
+import { vocosIstft } from './vocos_istft.js';   // [AGENT-EXP] 2026-12-08: test Vocos
 
-const SR = 22050, HOP = 256, GAP_S = 0.2;
+const HOP = 256, GAP_S = 0.2;
+// [AGENT-EXP] 2026-12-19: częstotliwość i liczba pasm z voices.json bieżącego głosu (audio.sample_rate / n_mels); stare głosy 22 kHz, 80 pasm
+let SR = 22050, NM = 80;
 
 let S = null, SKey = '';   // sesje bieżącego głosu: { vj, enc, dec, voc, gdzie, karta }
 // [AGENT-EXP] 2026-10-24: DWA warianty (test _test_matcha_cpu_gpu w kopii „TEST Matcha warianty”: cała karta fp32 była
@@ -33,6 +36,7 @@ let S = null, SKey = '';   // sesje bieżącego głosu: { vj, enc, dec, voc, gdz
 //               zapas: te same pliki, wokoder też na procesorze, gdy karty nie ma albo jest wolna (WebGPU nie liczy int8);
 //   'cpu_fp32' — wszystko fp32 na procesorze (koder sdp, dekoder 4 kroki, wokoder), naturalny rytm.
 let gpuBroken = !(self.navigator && navigator.gpu);
+let wokoder = 'vocos';   // [AGENT-EXP] 2026-12-09: 'vocos' | 'hifigan' — z wiadomości; zmiana = nowe workery (engine.js)
 let tryb = 'kombi';   // z wiadomości (msg.tryb); zmianę wariantu obsługuje engine.js (nowe workery)
 const CPU_FILES = ['encoder_sdp_int8.onnx', 'decoder_t4_int8.onnx', 'vocoder.onnx'];
 const FP32_FILES = ['encoder_sdp.onnx', 'decoder_t4.onnx', 'vocoder.onnx'];
@@ -79,6 +83,28 @@ async function modelBytes(voice, f) {
     return v instanceof Blob ? new Uint8Array(await v.arrayBuffer()) : new Uint8Array(v.buffer ? v.buffer.slice(0) : v);
 }
 
+// [AGENT-EXP] 2026-12-08: Vocos — wgrany w popupie („Wskaż pliki własnego głosu”, klucz matcha/vocos.onnx) zastępuje
+// (2026-12-09: wbudowany w models/; wgrany ma pierwszeństwo) HiFi-GAN głosu; brak pliku albo błąd wczytania = HiFi-GAN jak dotąd. 2026-12-09: wybór w Ustawieniach (matchaWokoder).
+async function vocoderSession(bytes, opt) {
+    if (NM !== 80) {   // [AGENT-EXP] 2026-12-19: głos 24 kHz (100 pasm) ma własny Vocos w vocoder.onnx — wspólny Vocos 22 kHz ani HiFi-GAN nie pasują
+        const s = await InferenceSession.create(await bytes(CPU_FILES[2]), { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 });
+        self.postMessage({ type: 'log', text: 'wokoder: Vocos głosu ' + SR + ' Hz (procesor)' });
+        return s;
+    }
+    const v = wokoder === 'hifigan' ? null : await idbGet('matcha/vocos.onnx')
+        || await fetch(new URL('./models/vocos-22khz-univ.onnx', import.meta.url)).then((r) => (r.ok ? r.blob() : null)).catch(() => null);   // [AGENT-EXP] 2026-12-09: z paczki
+    if (v) {
+        try {
+            const b = v instanceof Blob ? new Uint8Array(await v.arrayBuffer()) : new Uint8Array(v.buffer ? v.buffer.slice(0) : v);
+            // zawsze procesor (wasm), także w trybie „kombi”: na karcie nie był sprawdzany
+            const s = await InferenceSession.create(b, { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 });
+            self.postMessage({ type: 'log', text: 'wokoder: Vocos (procesor)' });
+            return s;
+        } catch (e) { self.postMessage({ type: 'log', text: 'Vocos nie wczytał się (' + String(e && e.message || e).slice(0, 120) + ') — HiFi-GAN' }); }
+    }
+    return InferenceSession.create(await bytes(CPU_FILES[2]), opt);
+}
+
 async function loadVoice(voice) {
     const key = voice + '|' + tryb + '|' + (gpuBroken || tryb !== 'kombi' ? 'cpu' : 'gpu');   // [AGENT-EXP] 2026-10-24: cpu_fp32 = zawsze 'cpu' (inaczej wczytywał modele przy każdej kwestii)
     if (S && SKey === key) return S;
@@ -86,6 +112,7 @@ async function loadVoice(voice) {
     await releaseVoice();
     const bytes = (f) => modelBytes(voice, f);   // [AGENT-EXP] 2026-10-24: pamięć rozszerzenia (pobrany z internetu)
     const vj = JSON.parse(new TextDecoder().decode(await bytes('voices.json')));
+    SR = Number(vj.audio && vj.audio.sample_rate) || 22050; NM = Number(vj.audio && vj.audio.n_mels) || 80;   // [AGENT-EXP] 2026-12-19
     // [AGENT-EXP] 2026-11-25: model z jednego pliku (Matcha-TTS-PL: matcha_pl_t4.onnx = koder + dekoder + wokoder w jednym
     // grafie, np. male_voxcpm_1 / female_voxcpm_1) — jedna sesja na procesorze, bez podziału na kartę.
     let fullB = null;
@@ -103,7 +130,7 @@ async function loadVoice(voice) {
             const optCpu = { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 };
             const [e, d, v] = CPU_FILES;   // [AGENT-EXP] 2026-10-24: kombinacja — tylko wokoder na karcie
             S = { vj, gdzie: 'koder i dekoder: procesor, wokoder: karta', karta: true, enc: await InferenceSession.create(await bytes(e), optCpu),
-                dec: await InferenceSession.create(await bytes(d), optCpu), voc: await InferenceSession.create(await bytes(v), opt) };
+                dec: await InferenceSession.create(await bytes(d), optCpu), voc: await vocoderSession(bytes, opt) };
             // próba: pierwsze liczenie kompiluje shadery, mierzone jest drugie
             const spk = speakerEmb(vj, null);
             await sentence(S, PROBE_TEXT, spk, 0.6, 0.92);
@@ -143,7 +170,7 @@ async function loadVoice(voice) {
     if (err0) throw err0;
     if (fp32 !== pref) self.postMessage({ type: 'log', text: 'brak plików ' + (pref ? 'F32' : 'INT8') + ' Matchy — liczę ' + (fp32 ? 'F32' : 'INT8') + '; pobierz je w popupie („Języki świata”)' });
     S = { vj, gdzie: fp32 ? 'procesor (fp32)' : 'procesor', karta: false, enc: await InferenceSession.create(encB, opt),
-        dec: await InferenceSession.create(decB, opt), voc: await InferenceSession.create(await bytes(CPU_FILES[2]), opt) };
+        dec: await InferenceSession.create(decB, opt), voc: await vocoderSession(bytes, opt) };
     SKey = voice + '|' + tryb + '|cpu';
     return S;
 }
@@ -157,10 +184,10 @@ function gauss(n) {
     }
     return a;
 }
-// [80,T] klatki a..b → [80,L] (dopełnione zerami)
+// [NM,T] klatki a..b → [NM,L] (dopełnione zerami); [AGENT-EXP] 2026-12-19: NM pasm zamiast stałych 80
 function sliceT(src, T, a, b, L) {
-    const out = new Float32Array(80 * L);
-    for (let c = 0; c < 80; c++) out.set(src.subarray(c * T + a, c * T + b), c * L);
+    const out = new Float32Array(NM * L);
+    for (let c = 0; c < NM; c++) out.set(src.subarray(c * T + a, c * T + b), c * L);
     return out;
 }
 
@@ -230,20 +257,27 @@ async function sentence(S, text, spk, temperature, tempo) {
     const L = Math.ceil(T / 4) * 4;   // dekoder: długość wielokrotnością 4, nadmiar zamaskowany
     const mask = new Float32Array(L); mask.fill(1, 0, T);
     const d = await S.dec.run({
-        mu: new Tensor('float32', sliceT(mu.data, Tf, 0, T, L), [1, 80, L]),
+        mu: new Tensor('float32', sliceT(mu.data, Tf, 0, T, L), [1, NM, L]),
         mask: new Tensor('float32', mask, [1, 1, L]),
-        z: new Tensor('float32', sliceT(gauss(80 * T), T, 0, T, L), [1, 80, L]),
+        z: new Tensor('float32', sliceT(gauss(NM * T), T, 0, T, L), [1, NM, L]),
         spk_emb: spk,
         temperature: new Tensor('float32', Float32Array.from([temperature]), []),
     });
     const mel = d.mel || d[(S.dec.outputNames || [])[0]];
-    const w0 = await S.voc.run({ mel: new Tensor('float32', sliceT(mel.data, L, 0, T, T), [1, 80, T]) });
+    const melT = new Tensor('float32', sliceT(mel.data, L, 0, T, T), [1, NM, T]);
+    if ((S.voc.inputNames || []).includes('mels')) {   // [AGENT-EXP] 2026-12-08: Vocos — widmo (mag, cos, sin) → iSTFT
+        const o = await S.voc.run({ mels: melT });
+        const wav = vocosIstft(o.mag.data, o.x.data, o.y.data, T);
+        return Float32Array.from(wav, (x) => Math.max(-1, Math.min(1, x)));
+    }
+    const w0 = await S.voc.run({ mel: melT });
     const w = { wav: w0.wav || w0[(S.voc.outputNames || [])[0]] };
     return Float32Array.from(w.wav.data.subarray(0, T * HOP), (x) => Math.max(-1, Math.min(1, x)));
 }
 
 async function synth(msg) {
     await Promise.all([initPhonemizer(), initEnglish()]);
+    if (!InferenceSession) wokoder = msg.wokoder === 'hifigan' ? 'hifigan' : 'vocos';
     if (!InferenceSession) tryb = msg.tryb === 'cpu_fp32' ? 'cpu_fp32' : 'kombi';   // [AGENT-EXP] 2026-10-24: wariant ustalany przy starcie workera
     if (msg.forceCpu && !gpuBroken) gpuBroken = true;   // [AGENT-EXP] 2026-10-24: inny worker już ustalił, że karta jest wolna / niedostępna
     await loadOrt();

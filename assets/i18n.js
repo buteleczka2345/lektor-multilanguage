@@ -1,6 +1,6 @@
 // i18n.js — Multilektor: język interfejsu (polski / angielski). [AGENT-EXP] 2026-10-21
 // Teksty w kodzie zostają po polsku; słownik pl → en jest w assets/i18n_en.js (self.ML_I18N_EN, wczytany wcześniej).
-// Wybór: chrome.storage.local.uiLang = 'auto' (język Chrome: polski → PL, każdy inny → EN) | 'pl' | 'en'.
+// Wybór: chrome.storage.local.uiLang = 'en' → angielski; wszystko inne (też dawne 'auto') → polski. [AGENT-EXP] 2026-12-14
 // Strony rozszerzenia (popup, Ustawienia): MLi18n.page() tłumaczy cały dokument i pilnuje zmian (MutationObserver).
 // Skrypty na stronach z filmem: MLi18n.watch(element) — TYLKO panele lektora, nigdy interfejs serwisu.
 // Elementy z atrybutem data-noi18n (np. lista czytanych napisów) i pola tekstowe są pomijane.
@@ -154,14 +154,9 @@
     }
     var OBS_OPTS = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS };
 
-    function chromeLang() {
-        try { if (self.chrome && chrome.i18n && chrome.i18n.getUILanguage) return chrome.i18n.getUILanguage(); } catch (e) {}
-        return (self.navigator && navigator.language) || 'pl';
-    }
-    function pick(pref) {
-        if (pref === 'pl' || pref === 'en') return pref;
-        return /^pl\b/i.test(chromeLang()) ? 'pl' : 'en';
-    }
+    // [AGENT-EXP] 2026-12-14: domyślnie zawsze polski (także przy Chrome po angielsku) — angielski tylko po wybraniu EN.
+    // Wcześniej 'auto' brało język Chrome i Polak z angielskim Chrome dostawał mieszankę PL/EN (opinia w sklepie).
+    function pick(pref) { return pref === 'en' ? 'en' : 'pl'; }
     var isPage = false;   // strona rozszerzenia (popup, Ustawienia, okienka „Głos”) — tylko wtedy ustawiamy <html lang>
     var hasStorage = false;
     try { hasStorage = !!(self.chrome && chrome.storage && chrome.storage.local); } catch (e) {}
@@ -209,7 +204,7 @@
     function bindSelects() {
         var sels = document.querySelectorAll('select[data-ui-lang]');
         if (!sels.length) return;
-        var show = function (v) { sels.forEach(function (s) { s.value = (v === 'pl' || v === 'en') ? v : 'auto'; }); };
+        var show = function (v) { sels.forEach(function (s) { s.value = v === 'en' ? 'en' : 'pl'; }); };   // [AGENT-EXP] 2026-12-14: bez opcji Auto
         try { chrome.storage.local.get('uiLang', function (r) { void chrome.runtime.lastError; show(r && r.uiLang); }); } catch (e) {}
         try { chrome.storage.onChanged.addListener(function (ch, a) { if (a === 'local' && ch.uiLang) show(ch.uiLang.newValue); }); } catch (e) {}
         sels.forEach(function (s) {

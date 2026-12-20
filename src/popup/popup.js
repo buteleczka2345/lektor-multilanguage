@@ -463,8 +463,21 @@ async function init() {
     }
     // Jeden folder głosu: Matcha albo Sherpa/Piper. Zwraca status (null = folder bez modelu, pomiń).
     async function importOneVoice(files, nr) {
+            // [AGENT-EXP] 2026-12-08: Vocos — vocos-22khz-univ.onnx (sherpa-onnx) = wspólny wokoder wszystkich głosów Matchy
+            // (sam albo w folderze głosu, np. male_voxcpm_3 — wtedy wgrywa się i Vocos, i głos)
+            const voc = files.find((f) => /^vocos.*\.onnx$/i.test(f.name));
+            let vm = '';
+            if (voc) {
+                if (voc.size < 1024 * 1024) return '⛔ ' + voc.name + ' wygląda na zbyt mały.';
+                await voicePut('matcha/vocos.onnx', voc);
+                vm = '✅ Vocos wgrany — głosy Matcha (oprócz „pełnych”) używają go zamiast HiFi-GAN. Wybór: Ustawienia → Silnik mowy.';
+                files = files.filter((f) => f !== voc);
+            }
             let mt = null;
             try { mt = await matchaImportFiles(files); } catch (e) { mt = '⛔ Nie udało się zapisać Matchy: ' + ((e && e.message) || e); }
+            // [AGENT-EXP] 2026-12-09: działający worker trzyma stary wokoder — nowy dokument lektora wczyta Vocos
+            if (vm) try { chrome.runtime.sendMessage({ action: 'TTS_RESTART_OFFSCREEN' }); } catch (e) {}
+            if (vm) return mt ? vm + '\n' + mt : vm;
             if (mt) return mt;
             const { onnx, tokens, json } = classifyVoiceFiles(files);
             if (!onnx) return null;   // [AGENT-EXP] 2026-11-29: np. pusty folder nadrzędny
@@ -1827,19 +1840,17 @@ const MATCHA_REPO_V1 = 'https://huggingface.co/machinekind/Matcha-TTS-PL-Edge/re
 const MATCHA_REPO_PL = 'https://huggingface.co/machinekind/Matcha-TTS-PL/resolve/main/';   // [AGENT-EXP] 2026-11-25: głosy _1 (jeden plik)
 const matchaRepoName = (e) => e.full ? 'Matcha-TTS-PL' : e.det ? 'Matcha-TTS-PL-Edge' : 'Matcha-TTS-PL-Edge-v2';
 const MATCHA_FILES = ['voices.json', 'encoder_sdp_int8.onnx', 'decoder_t4_int8.onnx', 'vocoder.onnx'];   // [AGENT-EXP] 2026-10-24: INT8 osobno od F32 (~27 MB)
-const MATCHA_STORE = [
-    { id: 'matcha-male_voxcpm_2', mv: 'male_voxcpm_2', voice: 'Matcha 🌐 męski — INT8 (male_voxcpm_2)' },   // [AGENT-EXP] 2026-10-24: + INT8 w nazwie
-    { id: 'matcha-female_voxcpm_2', mv: 'female_voxcpm_2', voice: 'Matcha 🌐 żeński — INT8 (female_voxcpm_2)' },
+const MATCHA_STORE = [   // [AGENT-EXP] 2026-12-06: bez starszych głosów _1 i _2
     // [AGENT-EXP] 2026-11-25: głosy _3 (repo Matcha-TTS-PL-Edge, 2026-11-23) — zwykły koder (det), bez stochastycznego rytmu
     { id: 'matcha-male_voxcpm_4', mv: 'male_voxcpm_4', voice: 'Matcha 🌐 męski 4 — INT8 (male_voxcpm_4)', det: true, sizeMb: 28, url: MATCHA_REPO_V1 + 'male_voxcpm_4/' }, // [AGENT-EXP] 2026-11-29: female_voxcpm_3 przemianowany w repo na male_voxcpm_4
     { id: 'matcha-male_voxcpm_3', mv: 'male_voxcpm_3', voice: 'Matcha 🌐 męski 3 — INT8 (male_voxcpm_3)', det: true, sizeMb: 28, url: MATCHA_REPO_V1 + 'male_voxcpm_3/' },
     // [AGENT-EXP] 2026-11-25: głosy _1 (repo Matcha-TTS-PL, onnx/) — jeden plik matcha_pl_t4.onnx (koder + dekoder + duży wokoder
     // HiFi-GAN V1), ~140 MB, liczony na procesorze; bez wariantów INT8/F32
-    { id: 'matcha-male_voxcpm_1', mv: 'male_voxcpm_1', voice: 'Matcha 🌐 męski 1 — jeden plik (male_voxcpm_1)', full: true, sizeMb: 140, url: MATCHA_REPO_PL + 'onnx/' },
-    { id: 'matcha-female_voxcpm_1', mv: 'female_voxcpm_1', voice: 'Matcha 🌐 żeński 1 — jeden plik (female_voxcpm_1)', full: true, sizeMb: 140, url: MATCHA_REPO_PL + 'onnx/female_voxcpm_1/' },
     // [AGENT-EXP] 2026-11-25: _3 w pełnej wersji z Matcha-TTS-PL (jeden plik, ~88 MB) — osobna pamięć '<głos>_pelny', obok lekkiej Edge
     { id: 'matcha-male_voxcpm_3_pelny', mv: 'male_voxcpm_3_pelny', voice: 'Matcha 🌐 męski 3 pełny — jeden plik (male_voxcpm_3, Matcha-TTS-PL)', full: true, sizeMb: 88, url: MATCHA_REPO_PL + 'onnx/male_voxcpm_3/' },
     { id: 'matcha-male_voxcpm_4_pelny', mv: 'male_voxcpm_4_pelny', voice: 'Matcha 🌐 męski 4 pełny — jeden plik (male_voxcpm_4, Matcha-TTS-PL)', full: true, sizeMb: 88, url: MATCHA_REPO_PL + 'onnx/male_voxcpm_4/' } // [AGENT-EXP] 2026-11-29: female_voxcpm_3 przemianowany w repo na male_voxcpm_4
+    // [AGENT-EXP] 2026-12-18: usunięty z „Języków świata” wpis 'michalmatcha PL' (na prośbę użytkownika); michalmatcha 2 zostaje
+    , { id: 'matcha-michalmatcha2', mv: 'michalmatcha2', voice: 'Matcha 🌐 michalmatcha2 PL — INT8 (michalmatcha2, buteleczka23)', lbl: 'michalmatcha 2 PL', det: true, noInt8: true, sizeMb: 88, url: 'https://huggingface.co/buteleczka23/glosy-lektorow/resolve/main/michalmatcha2/' } // [AGENT-EXP] 2026-12-16: tylko F32
 ].map((e) => Object.assign({ type: 'matcha', dl: true, name: 'Polish', iso: 'pl', country: 'PL', region: 'Europe', sizeMb: 27, url: MATCHA_REPO + e.mv + '/' }, e));
 // [AGENT-EXP] 2026-10-24: w „Językach świata” dwie pozycje na głos: INT8 (wariant 'kombi') i F32 (wariant 'cpu_fp32',
 // wszystko na procesorze), ok. 85 MB. Pliki obok INT8 ('matcha/<głos>/encoder_sdp.onnx' itd.), znacznik '_ok32'.
@@ -1995,7 +2006,7 @@ async function matchaDelete(entry) {
 // Głos Matcha włączony w silniku mowy ('' = silnik inny niż Matcha albo głos spoza przeglądarki).
 function matchaActiveMv() {
     return new Promise((res) => chrome.storage.local.get(['ttsEngine', 'matchaVoice'], (d) => {
-        const v = String((d && d.matchaVoice) || 'web:male_voxcpm_2:elegancki');
+        const v = String((d && d.matchaVoice) || 'web:male_voxcpm_4:elegancki');
         res(d && (d.ttsEngine || 'matcha') === 'matcha' && /^web:/.test(v) ? v.split(':')[1] : '');
     }));
 }
@@ -2020,7 +2031,7 @@ async function matchaDownloadedRows() {
         row.className = 'list-row';
         const label = document.createElement('span');
         label.className = 'name' + (isAct ? ' active' : '');
-        label.textContent = (isAct ? '● ' : '○ ') + '🌐 ' + e.mv + ' (Matcha, ' + variants.map((x) => x.full ? 'jeden plik' : x.f32 ? 'F32' : 'INT8').join(' + ') + ')';
+        label.textContent = (isAct ? '● ' : '○ ') + '🌐 ' + (e.lbl || e.mv) + ' (Matcha, ' + variants.map((x) => x.full ? 'jeden plik' : x.f32 ? 'F32' : 'INT8').join(' + ') + ')';
         row.appendChild(label);
         if (!isAct) {
             const act = document.createElement('button');
@@ -2121,6 +2132,9 @@ function langPiperUrl(entry) {
 // Coqui: model.onnx + tokens.txt + config.json (config.json = treść *.onnx.json —
 // eksporter sherpa-onnx kopiuje config do metadanych, format zgodny). Kantoński:
 // vits-cantonese-hf-xiaomaiiwn.onnx + tokens.txt + lexicon.txt + rule.fst (BEZ .json).
+// [AGENT-EXP] 2026-12-13: VITS (coqui, znaki) z repo użytkownika — pliki pod własnymi nazwami
+const OWN_VITS_STORE = [{ id: 'buteleczka23-michalvits', type: 'coqui', dl: true, voice: 'michalvits PL', label: 'michalvits PL', name: 'Polish', iso: 'pl', country: 'PL', region: 'Europe', sizeMb: 70,
+    url: '', files: { onnx: 'https://huggingface.co/buteleczka23/glosy-lektorow/resolve/main/michalvits/michalvits.onnx', tokens: 'https://huggingface.co/buteleczka23/glosy-lektorow/resolve/main/michalvits/tokens.txt' } }];
 function langVitsUrl(entry) {
     // Nazwę repo bierzemy z URL tarballa (…/vits-coqui-bg-cv.tar.bz2 → repo
     // csukuangfj/vits-coqui-bg-cv), bo id w katalogu bywa inny (np. kantoński
@@ -2298,14 +2312,17 @@ async function langFetchProgress(url, onProg) {
 
 // Pobranie języka → zapis w IndexedDB → dodanie na listę głosów → aktywacja.
 async function langDownload(entry) {
-    const label = entry.name + (entry.country ? ' (' + entry.country + ')' : '');
+    const label = entry.label || (entry.name + (entry.country ? ' (' + entry.country + ')' : ''));   // [AGENT-EXP] 2026-12-13: własna nazwa (michalvits PL)
     LANG_STORE.busy[entry.id] = true;
     langRender();
     try {
         langStatus('⬇ Pobieram „' + label + '”…');
         let onnxPath, tokensPath, jsonPath = null;
         const extra = []; // dodatkowe pliki (lexicon.txt, rule.fst — kantoński)
-        if (entry.type === 'mms') {
+        if (entry.files) {   // [AGENT-EXP] 2026-12-13
+            onnxPath = entry.files.onnx;
+            tokensPath = entry.files.tokens;
+        } else if (entry.type === 'mms') {
             const base = entry.url.replace(/\/+$/, '');
             onnxPath = base + '/model.onnx';
             tokensPath = base + '/tokens.txt';
@@ -2382,7 +2399,7 @@ function initLangStore() {
     fetch(chrome.runtime.getURL(LANG_STORE.catalogPath))
         .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then((json) => {
-            LANG_STORE.catalog = MATCHA_STORE.concat(MATCHA_F32_STORE, SUPERTONIC_STORE, langNormalizeCatalog(json));   // [AGENT-EXP] 2026-10-24: + F32   // [AGENT-EXP] 2026-10-24: głosy 🌐 na górze
+            LANG_STORE.catalog = MATCHA_STORE.filter((e) => !e.noInt8).concat(MATCHA_F32_STORE, SUPERTONIC_STORE, OWN_VITS_STORE, langNormalizeCatalog(json));   // [AGENT-EXP] 2026-12-13: + głosy z HF użytkownika   // [AGENT-EXP] 2026-10-24: + F32   // [AGENT-EXP] 2026-10-24: głosy 🌐 na górze
             Promise.all([loadVoiceState(), matchaRefreshState().catch(() => {}), supertonicRefreshState().catch(() => {})]).then(([{ list }]) => {
                 LANG_STORE.customList = list || [];
                 langRender();
@@ -2535,7 +2552,7 @@ try {
     const dot = document.getElementById('ttsEngineDot');
     const txt = document.getElementById('ttsEngineText');
     if (!sel || !dot || !txt) return;
-    const WS = { matcha: 'ws://127.0.0.1:9000', xtts: 'ws://127.0.0.1:8000', audio8: 'ws://127.0.0.1:9300', f5: 'ws://127.0.0.1:9400', pocket: 'ws://127.0.0.1:9200', omnivoice: 'ws://127.0.0.1:9100', kokoro: 'ws://127.0.0.1:9500', server: 'ws://127.0.0.1:9000' };   // [AGENT-EXP] f5: lektor Marek; 2026-10-27: kokoro; [FIX 2026-11-02] server = adres z pola
+    const WS = { matcha: 'ws://127.0.0.1:9000', xtts: 'ws://127.0.0.1:8000', audio8: 'ws://127.0.0.1:9300', f5: 'ws://127.0.0.1:9400', pocket: 'ws://127.0.0.1:9200', omnivoice: 'ws://127.0.0.1:9100', kokoro: 'ws://127.0.0.1:9500', phonon: 'ws://127.0.0.1:9600', server: 'ws://127.0.0.1:9000' };   // [AGENT-EXP] f5: lektor Marek; 2026-10-27: kokoro; [FIX 2026-11-02] server = adres z pola
     // [FIX 2026-11-02] „Serwer lokalny — własny adres”: pole adresu (widoczne przy tym silniku) + kropka sprawdza wpisany adres
     const srvRow = document.getElementById('srvRow'), srvUrl = document.getElementById('serverUrlInput');
     const srvShow = () => { if (srvRow) srvRow.style.display = sel.value === 'server' ? '' : 'none'; };
@@ -2552,6 +2569,10 @@ try {
     let matchaWeb = true;
     chrome.storage.local.get('matchaVoice', (r) => { matchaWeb = !(r && typeof r.matchaVoice === 'string' && r.matchaVoice) || /^web:/.test(r.matchaVoice); probe(true); });
     chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.matchaVoice) { matchaWeb = /^web:/.test(String(ch.matchaVoice.newValue || 'web:')); probe(); } });
+    // [AGENT-EXP] 2026-12-18 Phonon 🌐: głos 'web:…' liczy w rozszerzeniu — nie sprawdzaj serwera :9600.
+    let phononWeb = false;
+    chrome.storage.local.get('phononVoice', (r) => { phononWeb = /^web:/.test(String((r && r.phononVoice) || '')); probe(true); });
+    chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.phononVoice) { phononWeb = /^web:/.test(String(ch.phononVoice.newValue || '')); probe(); } });
     function show(color, label) { dot.style.background = color; txt.textContent = label; }
     function probe(quiet) {   // quiet: odświeżenie w tle — bez migania „sprawdzam…”
         const eng = sel.value;
@@ -2559,6 +2580,7 @@ try {
         if (eng === 'supertonic') { if (!quiet) show('#9aa0c8', 'sprawdzam…'); return; }   // [VOX] kropkę ustawia blok Supertonic (na dole)
         if (eng === 'browser') { show('#34d399', 'bez serwera'); return; }   // [AGENT-EXP] 🗣
         if (eng === 'matcha' && matchaWeb) { show('#34d399', 'w przeglądarce — bez serwera'); return; }   // [AGENT-EXP] 2026-10-24
+        if (eng === 'phonon' && phononWeb) { show('#34d399', 'w przeglądarce — bez serwera'); return; }   // [AGENT-EXP] 2026-12-18 Phonon 🌐
         if (!WS[eng]) { show('#34d399', 'wbudowany'); return; }
         if (!quiet) show('#fcd34d', 'sprawdzam…');
         let ws = null, done = false;
@@ -2579,7 +2601,7 @@ try {
     }
     chrome.storage.local.get('ttsEngine', (r) => {
         const v = r && r.ttsEngine;
-        sel.value = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'server', 'supertonic', 'browser'].indexOf(v) >= 0 ? v : 'matcha';   // [AGENT-EXP] 2026-10-24
+        sel.value = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'server', 'supertonic', 'browser'].indexOf(v) >= 0 ? v : 'matcha';   // [AGENT-EXP] 2026-10-24
         srvShow();
         probe();
     });
@@ -2587,7 +2609,7 @@ try {
     chrome.storage.onChanged.addListener((ch, area) => {
         if (area === 'local' && ch.ttsEngine && ch.ttsEngine.newValue && ch.ttsEngine.newValue !== sel.value) { sel.value = ch.ttsEngine.newValue; srvShow(); probe(); }
     });
-    setInterval(() => { if (WS[sel.value] && !(sel.value === 'matcha' && matchaWeb)) probe(true); }, 4000);   // [AGENT-EXP] 2026-10-24
+    setInterval(() => { if (WS[sel.value] && !(sel.value === 'matcha' && matchaWeb) && !(sel.value === 'phonon' && phononWeb)) probe(true); }, 4000);   // [AGENT-EXP] 2026-12-18 + Phonon 🌐   // [AGENT-EXP] 2026-10-24
 })();
 
 // [AGENT-EXP] 2026-10-17: Głos dla wybranego silnika — przeniesione ze strony Ustawienia (sekcja „🎙 Silnik lektora”
@@ -2603,20 +2625,79 @@ try {
     const TTS2 = [["", "Głos wybrany przy starcie serwera"], ["1_2026-09-08 09-04-34_(Vocals)_przyciety.wav", "Vocals — próbka 1"], ["2._Alek_Pawlikowski_prezentacja_przyciety.wav", "Alek Pawlikowski — prezentacja"], ["2._Jacek_-_prezentacja_przyciety.wav", "Jacek — prezentacja"], ["4._JACEK_BRZOSTYŃSKI_interpretacje_tekstu_przyciety.wav", "Jacek Brzostyński — interpretacje"], ["5._JACEK_BRZOSTYŃSKI_lektor_do_video_przyciety.wav", "Jacek Brzostyński — lektor do wideo"], ["Ferenc_1_przyciety.wav", "Ferenc"], ["lukasz-3_przyciety.wav", "Łukasz"], ["Marcin_demo1_przyciety.wav", "Marcin"], ["Piotr_2_1-1_przyciety.wav", "Piotr"], ["pl_LU.KO_._male_lektoring_przyciety.wav", "Męski lektoring PL"], ["zapowiedź_Jacek_Brzostynski-1_przyciety.wav", "Jacek Brzostyński — zapowiedź"]];
     const POCKET = [["ref", "Głos referencyjny (z repozytorium)"], ["mojglos", "Mój własny głos"], ["brzustynski", "Jacek Brzostyński"], ["brzustynski4", "Jacek Brzostyński (próbka 4)"], ["brzustynski5", "Jacek Brzostyński (próbka 5)"], ["jacek2", "Jacek (próbka 2)"], ["alekpawlikowski", "Alek Pawlikowski"], ["marcin", "Marcin"], ["piotr", "Piotr"], ["lukasz", "Łukasz"], ["ferenc", "Ferenc"], ["luko", "Lektor LU.KO"], ["probka2026", "Próbka 2026"], ["probka202609", "Próbka 2026-09"]];
     const OMNI = [["glos:moj_glos", "Mój głos (klon z nagrania)"], ["male, young adult, moderate pitch", "Męski · młody · neutralny"], ["male, middle-aged, low pitch", "Męski · dojrzały · niski"], ["male, middle-aged, moderate pitch", "Męski · dojrzały · neutralny"], ["male, elderly, moderate pitch", "Męski · starszy · neutralny"], ["female, young adult, moderate pitch", "Żeński · młody · neutralny"], ["female, middle-aged, moderate pitch", "Żeński · dojrzały · neutralny"], ["female, middle-aged, low pitch", "Żeński · dojrzały · niski"], ["female, young adult, high pitch", "Żeński · młody · wysoki"], ["female, elderly, moderate pitch", "Żeński · starszy · neutralny"], ["child, moderate pitch", "Dziecko"], ["teenager, moderate pitch", "Nastolatek"], ["male, young adult, moderate pitch, whisper", "Męski · szept"], ["male, young adult, moderate pitch, british accent", "Męski · brytyjski akcent"], ["female, young adult, moderate pitch, american accent", "Żeński · amerykański akcent"], ["male, young adult, very high pitch", "Męski · bardzo wysoki (test)"], ["", "Losowy (dobiera model)"]];
+    // [AGENT-EXP] 2026-12-18: głosy Phonon 🌐 = pliki phonon_web/models/pl/voices/*.safetensors (nowy plik = nowy głos po ↻ rozszerzenia)
+    function phononWebVoiceFiles() {
+        return new Promise((res) => {
+            try {
+                chrome.runtime.getPackageDirectoryEntry((root) => {
+                    root.getDirectory('phonon_web/models/pl/voices', {}, (dir) => {
+                        const rd = dir.createReader(), out = [];
+                        const next = () => rd.readEntries((es) => {
+                            if (!es.length) return res(out);
+                            for (const e of es) if (e.isFile && /\.safetensors$/i.test(e.name)) out.push(e.name.slice(0, -'.safetensors'.length));
+                            next();
+                        }, () => res(out));
+                        next();
+                    }, () => res([]));
+                });
+            } catch (e) { res([]); }
+        });
+    }
+    // [AGENT-EXP] 2026-12-18 Phonon: głosy = pliki glosy\*.safetensors w tts maja\phonon (katalog HF gradium/phonon-voices).
+    const PHONON = [["default", "Domyślny (z modelu)"], ["Karolina (K)", "Karolina (kobieta)"], ["Marta (K)", "Marta (kobieta)"], ["Natalia (K)", "Natalia (kobieta)"], ["Pawel (M)", "Paweł (mężczyzna)"], ["Lukasz (M)", "Łukasz (mężczyzna)"], ["Michal (M)", "Michał (mężczyzna)"], ["Michal 1(M)", "Michał 1 — mój głos"]];
+    // [AGENT-EXP] 2026-12-18 Phonon 🌐: 'web:<plik>[:f32]' = Phonon w samym rozszerzeniu (phonon_web/), bez serwera; f32 = pełny model (wolniej).
+    const PHONON_WEB = [["web:default", "🌐 Domyślny (z modelu) — w przeglądarce"], ["web:Karolina_K", "🌐 Karolina (kobieta) — w przeglądarce"], ["web:Marta_K", "🌐 Marta (kobieta) — w przeglądarce"], ["web:Natalia_K", "🌐 Natalia (kobieta) — w przeglądarce"], ["web:Pawel_M", "🌐 Paweł (mężczyzna) — w przeglądarce"], ["web:Lukasz_M", "🌐 Łukasz (mężczyzna) — w przeglądarce"], ["web:Michal_M", "🌐 Michał (mężczyzna) — w przeglądarce"], ["web:Michal_1_M", "🌐 Michał 1 — mój głos — w przeglądarce"], ["web:Michal2", "🌐 Michał 2 — w przeglądarce"], ["web:default:f32", "🌐 Domyślny (z modelu) — w przeglądarce, pełny f32"], ["web:Karolina_K:f32", "🌐 Karolina (kobieta) — w przeglądarce, pełny f32"], ["web:Marta_K:f32", "🌐 Marta (kobieta) — w przeglądarce, pełny f32"], ["web:Natalia_K:f32", "🌐 Natalia (kobieta) — w przeglądarce, pełny f32"], ["web:Pawel_M:f32", "🌐 Paweł (mężczyzna) — w przeglądarce, pełny f32"], ["web:Lukasz_M:f32", "🌐 Łukasz (mężczyzna) — w przeglądarce, pełny f32"], ["web:Michal_M:f32", "🌐 Michał (mężczyzna) — w przeglądarce, pełny f32"], ["web:Michal_1_M:f32", "🌐 Michał 1 — mój głos — w przeglądarce, pełny f32"], ["web:Michal2:f32", "🌐 Michał 2 — w przeglądarce, pełny f32"]];
+    PHONON.unshift(...PHONON_WEB);
+    // [AGENT-EXP] 2026-12-18: paczka do Sklepu nie ma model.safetensors (tylko q8) — wtedy pozycje „pełny f32” znikają z listy.
+    fetch(chrome.runtime.getURL('phonon_web/models/pl/model.safetensors'), { method: 'HEAD' }).then((r) => { if (!r.ok) throw new Error('brak'); }).catch(() => {
+        const bezF32 = (l) => l.filter((x) => !/^web:.*:f32$/.test(x[0]));
+        PHONON_WEB.splice(0, PHONON_WEB.length, ...bezF32(PHONON_WEB));
+        CFG.phonon.list = bezF32(CFG.phonon.list);
+        if (cur === CFG.phonon) render();
+    });
+    // [AGENT-EXP] 2026-12-18: + głosy z folderu phonon_web/models/pl/voices, których nie ma na liście wyżej (bez wariantu f32).
+    phononWebVoiceFiles().then((files) => {
+        const have = new Set(PHONON_WEB.map((x) => x[0]));
+        const add = files.filter((f) => !have.has('web:' + f)).map((f) => ['web:' + f, '🌐 ' + f + ' — w przeglądarce (z folderu voices)']);
+        if (!add.length) return;
+        const ins = (l) => { const i = l.findIndex((x) => !/^web:/.test(x[0]) || /:f32$/.test(x[0])); l.splice(i < 0 ? l.length : i, 0, ...add); };
+        ins(PHONON_WEB); ins(CFG.phonon.list);
+        if (cur === CFG.phonon) render();
+    });
     // [AGENT-EXP] 2026-10-27: głosy Kokoro = silnik.VOICES (tts maja\kokoro). Po polsku czyta tylko pm_mateusz.
     const KOKORO = [["pm_mateusz", "Mateusz — polski (męski)"], ["af_heart", "af_heart · angielski US · kobieta"], ["af_alloy", "af_alloy · angielski US · kobieta"], ["af_aoede", "af_aoede · angielski US · kobieta"], ["af_bella", "af_bella · angielski US · kobieta"], ["af_jessica", "af_jessica · angielski US · kobieta"], ["af_kore", "af_kore · angielski US · kobieta"], ["af_nicole", "af_nicole · angielski US · kobieta"], ["af_nova", "af_nova · angielski US · kobieta"], ["af_river", "af_river · angielski US · kobieta"], ["af_sarah", "af_sarah · angielski US · kobieta"], ["af_sky", "af_sky · angielski US · kobieta"], ["am_adam", "am_adam · angielski US · mężczyzna"], ["am_echo", "am_echo · angielski US · mężczyzna"], ["am_eric", "am_eric · angielski US · mężczyzna"], ["am_fenrir", "am_fenrir · angielski US · mężczyzna"], ["am_liam", "am_liam · angielski US · mężczyzna"], ["am_michael", "am_michael · angielski US · mężczyzna"], ["am_onyx", "am_onyx · angielski US · mężczyzna"], ["am_puck", "am_puck · angielski US · mężczyzna"], ["am_santa", "am_santa · angielski US · mężczyzna"], ["bf_alice", "bf_alice · angielski UK · kobieta"], ["bf_emma", "bf_emma · angielski UK · kobieta"], ["bf_isabella", "bf_isabella · angielski UK · kobieta"], ["bf_lily", "bf_lily · angielski UK · kobieta"], ["bm_daniel", "bm_daniel · angielski UK · mężczyzna"], ["bm_fable", "bm_fable · angielski UK · mężczyzna"], ["bm_george", "bm_george · angielski UK · mężczyzna"], ["bm_lewis", "bm_lewis · angielski UK · mężczyzna"], ["ef_dora", "ef_dora · hiszpański · kobieta"], ["em_alex", "em_alex · hiszpański · mężczyzna"], ["em_santa", "em_santa · hiszpański · mężczyzna"], ["ff_siwis", "ff_siwis · francuski · kobieta"], ["hf_alpha", "hf_alpha · hindi · kobieta"], ["hf_beta", "hf_beta · hindi · kobieta"], ["hm_omega", "hm_omega · hindi · mężczyzna"], ["hm_psi", "hm_psi · hindi · mężczyzna"], ["if_sara", "if_sara · włoski · kobieta"], ["im_nicola", "im_nicola · włoski · mężczyzna"], ["pf_dora", "pf_dora · portugalski · kobieta"], ["pm_alex", "pm_alex · portugalski · mężczyzna"], ["pm_santa", "pm_santa · portugalski · mężczyzna"]];
     // [AGENT-EXP] 2026-10-17: głosy Matcha = VOICES w serwer_matcha.py (★ = nowe, naturalne; „Stary” = poprzedni, robotyczny model).
     // [AGENT-EXP] 2026-10-24: ⚡ Matcha-TTS-PL-Edge-v2 (glosy_edge_v2 w serwerze) — te same głosy, ~3× szybciej na CPU.
     // [AGENT-EXP] 2026-10-24: 🌐 'web:…' = Matcha-TTS-PL-Edge-v2 w samym rozszerzeniu (matcha_web/), bez serwera.
-    const MATCHA = [["web:male_voxcpm_2:elegancki", "🌐 Elegancki męski — w przeglądarce"], ["web:female_voxcpm_2:elegancki", "🌐 Elegancka żeńska — w przeglądarce"], ["web:male_voxcpm_2", "🌐 Męski — naturalny, w przeglądarce"], ["web:female_voxcpm_2", "🌐 Żeński — naturalny, w przeglądarce"], ["web:male_voxcpm_4", "🌐 Męski 4 — w przeglądarce (najnowszy)"], ["web:male_voxcpm_3", "🌐 Męski 3 — niższy, w przeglądarce (nowy)"], ["web:male_voxcpm_4:elegancki", "🌐 Elegancki męski 4 — w przeglądarce (najnowszy)"], ["web:male_voxcpm_3:elegancki", "🌐 Elegancki męski 3 — w przeglądarce (nowy)"], ["web:male_voxcpm_3_pelny", "🌐 Męski 3 pełny — 88 MB, w przeglądarce"], ["web:male_voxcpm_4_pelny", "🌐 Męski 4 pełny — 88 MB, w przeglądarce"], ["web:male_voxcpm_3_pelny:elegancki", "🌐 Elegancki męski 3 pełny — 88 MB"], ["web:male_voxcpm_4_pelny:elegancki", "🌐 Elegancki męski 4 pełny — 88 MB"], ["web:male_voxcpm_1", "🌐 Męski 1 — duży model, w przeglądarce (wolniejszy)"], ["web:female_voxcpm_1", "🌐 Żeński 1 — duży model, w przeglądarce (wolniejszy)"], ["web:male_voxcpm_1:elegancki", "🌐 Elegancki męski 1 — duży model (wolniejszy)"], ["web:female_voxcpm_1:elegancki", "🌐 Elegancka żeńska 1 — duży model (wolniejsza)"], ["edge:male_voxcpm_2:elegancki", "⚡ Elegancki męski 2 Edge (szybki)"], ["edge:female_voxcpm_2:elegancki", "⚡ Elegancka żeńska 2 Edge (szybka)"], ["edge:male_voxcpm_2", "⚡ Męski 2 Edge — naturalny (szybki)"], ["edge:female_voxcpm_2", "⚡ Żeński 2 Edge — naturalny (szybki)"], ["v2:male_voxcpm_1:elegancki", "★ Elegancki męski (spokojnie)"],["v2:male_voxcpm_2:elegancki", "★ Elegancki męski 2 (spokojnie)"], ["v2:female_voxcpm_2:elegancki", "★ Elegancka żeńska (spokojnie)"], ["v2:male_voxcpm_2", "★ Męski 2 — naturalny (żywy)"], ["v2:female_voxcpm_2", "★ Żeński 2 — naturalny (żywy)"], ["v2:male_voxcpm_1", "★ Męski 1 — naturalny (żywy)"], ["v2:female_voxcpm_1", "★ Żeński 1 — naturalny (żywy)"], ["synthetic", "Stary — Mieszanka 1"], ["synthetic2", "Stary — Mieszanka 2"], ["synthetic3", "Stary — Mieszanka 3"], ["synthetic4", "Stary — Mieszanka 4 (żeńska)"], ["synthetic5", "Stary — Mieszanka 5"], ["0", "Stary — Bartosz Bielenia (M)"], ["1", "Stary — Katarzyna Faszczewska (Ż)"], ["3", "Stary — Bartosz Głogowski (M)"], ["6", "Stary — Piotr Kopa (M)"], ["8", "Stary — Andrzej Seweryn (M)"], ["0.5*6+0.5*3", "Stary — Mieszanka własna (Kopa+Głogowski)"]];
+    // [AGENT-EXP] 2026-12-13: + michalmatcha (repo HF buteleczka23/glosy-lektorow)
+    // [AGENT-EXP] 2026-12-18: bez 'web:michalmatcha' (na prośbę użytkownika); michalmatcha 2 zostaje
+    const MATCHA = [["web:michalmatcha2", "🌐 michalmatcha 2 PL — F32, w przeglądarce"], ["web:male_voxcpm_4", "🌐 Męski 4 — w przeglądarce (najnowszy)"], ["web:male_voxcpm_3", "🌐 Męski 3 — niższy, w przeglądarce (nowy)"], ["web:male_voxcpm_4:elegancki", "🌐 Elegancki męski 4 — w przeglądarce (najnowszy)"], ["web:male_voxcpm_3:elegancki", "🌐 Elegancki męski 3 — w przeglądarce (nowy)"], ["web:male_voxcpm_3_pelny", "🌐 Męski 3 pełny — 88 MB, w przeglądarce"], ["web:male_voxcpm_4_pelny", "🌐 Męski 4 pełny — 88 MB, w przeglądarce"], ["web:male_voxcpm_3_pelny:elegancki", "🌐 Elegancki męski 3 pełny — 88 MB"], ["web:male_voxcpm_4_pelny:elegancki", "🌐 Elegancki męski 4 pełny — 88 MB"]];   // [AGENT-EXP] 2026-12-06: tylko głosy 3 i 4 (starsze usunięte z listy)
+    // [AGENT-EXP] 2026-12-20: skąd wziąć aktualną listę głosów każdego serwera → [[id, nazwa], …]
+    const srvHttp = (url) => fetch(url, { signal: AbortSignal.timeout(1500) }).then((r) => r.json())
+        .then((d) => ((d && d.voices) || []).map((x) => [x.id, x.name || x.id]));
+    const srvWsGlosy = (url) => new Promise((ok, no) => {   // XTTS / F5: tylko WebSocket, polecenie {cmd:'glosy'}
+        const ws = new WebSocket(url), t = setTimeout(() => { ws.close(); no(new Error('timeout')); }, 1500);
+        ws.onopen = () => ws.send(JSON.stringify({ cmd: 'glosy' }));
+        ws.onmessage = (e) => { clearTimeout(t); ws.close(); try { ok(JSON.parse(e.data).glosy || []); } catch (er) { no(er); } };
+        ws.onerror = () => { clearTimeout(t); no(new Error('ws')); };
+    });
+    const tts2Names = new Map(TTS2);
+    const tts2Item = (f) => [f, tts2Names.get(f) || f.replace(/\.(wav|mp3)$/i, '')];
+    const SRV_VOICES = {
+        pocket: () => srvHttp('http://127.0.0.1:9201/voices').then((vs) => { const k = new Map(POCKET); return vs.map(([id, n]) => [id, k.get(id) || n]); }),
+        audio8: () => srvHttp('http://127.0.0.1:9301/voices'),
+        xtts: () => srvWsGlosy('ws://127.0.0.1:8000').then((vs) => vs.map(tts2Item)),
+        f5: () => srvWsGlosy('ws://127.0.0.1:9400').then((vs) => vs.map((n) => tts2Item(n + '.wav')))   // F5 podaje nazwy bez .wav; klucz tts2Voice wspólny z XTTS
+    };
     const CFG = {
-        matcha: { k: 'matchaVoice', def: 'web:male_voxcpm_2:elegancki', label: 'Głos Matcha-TTS-PL', list: MATCHA },
+        matcha: { k: 'matchaVoice', def: 'web:male_voxcpm_4:elegancki', label: 'Głos Matcha-TTS-PL', list: MATCHA },
         sherpa: { k: 'customVoice', def: '', label: 'Głos Sherpa/Piper (lista „Własny głos”)', sherpa: true, list: [] },   // [AGENT-EXP] 2026-11-29
         xtts: { k: 'tts2Voice', def: '', label: 'Próbka głosu (folder tts2\\probki glosu)', list: TTS2 },
         f5: { k: 'tts2Voice', def: '', label: 'Próbka głosu (lektormarekf5tts\\probki)', list: TTS2 },
         pocket: { k: 'pocketVoice', def: 'ref', label: 'Głos Pocket-TTS-PL', list: POCKET },
         omnivoice: { k: 'omnivoiceVoice', def: 'male, young adult, moderate pitch', label: 'Głos OmniVoice', list: OMNI },
         kokoro: { k: 'kokoroVoice', def: 'pm_mateusz', label: 'Głos Kokoro', list: KOKORO },   // [AGENT-EXP] 2026-10-27
+        phonon: { k: 'phononVoice', def: 'default', label: 'Głos Phonon PL', list: PHONON },   // [AGENT-EXP] 2026-12-18 Phonon
         audio8: { k: 'audio8Voice', def: 'default', label: 'Głos Audio8 (ID katalogu w voices\\)', text: true },
         server: { k: 'serverVoice', def: '', label: 'Głos na serwerze (ID; puste = domyślny serwera)', text: true, allowEmpty: true },   // [FIX 2026-11-02]
         // [VOX] 2026-10-20: Supertonic 3 — 4 głosy wbudowane w model (VoxNemesis)
@@ -2634,6 +2715,32 @@ try {
         sel.style.display = cur.text ? 'none' : '';
         txt.style.display = cur.text ? '' : 'none';
         const c = cur;
+        if (c === CFG.phonon && !c.fetched) {   // [AGENT-EXP] 2026-12-18 Phonon: głosy z folderu glosy\ na serwerze (nowy plik = nowy głos)
+            c.fetched = true;
+            const known = new Map(PHONON);
+            fetch('http://127.0.0.1:9601/voices', { signal: AbortSignal.timeout(1500) }).then((r) => r.json()).then((d) => {
+                const vs = (d && d.voices) || [];
+                if (vs.length) { c.list = PHONON_WEB.concat(vs.map((x) => [x.id, known.get(x.id) || x.name])); if (cur === c) render(); }   // [AGENT-EXP] 2026-12-18: + głosy 🌐
+            }).catch(() => {});   // serwer wyłączony — zostaje stała lista PHONON
+        }
+        if (c === CFG.omnivoice && !c.fetched) {   // [AGENT-EXP] 2026-12-20: głosy z serwera OmniVoice (folder glosy\ czytany na nowo — nowy plik = nowy głos po ponownym otwarciu popupu)
+            c.fetched = true;
+            fetch('http://127.0.0.1:9101/voices', { signal: AbortSignal.timeout(1500) }).then((r) => r.json()).then((d) => {
+                const vs = (d && d.voices) || [];
+                if (vs.length) { c.list = vs.map((x) => [x.id, x.name]); if (cur === c) render(); }
+            }).catch(() => {});   // serwer wyłączony — zostaje stała lista OMNI
+        }
+        // [AGENT-EXP] 2026-12-20: Pocket / Audio8 / XTTS / F5 — lista głosów z folderu na serwerze (czytany przy każdym pytaniu,
+        // nowy plik = nowy głos po ponownym otwarciu popupu); serwer wyłączony = zostaje stała lista (Audio8: pole tekstowe)
+        if (SRV_VOICES[eng.value] && !c.fetched) {
+            c.fetched = true;
+            SRV_VOICES[eng.value]().then((vs) => {
+                if (!vs || !vs.length) return;
+                c.list = (c === CFG.xtts || c === CFG.f5 ? [TTS2[0]] : []).concat(vs);
+                c.text = false;
+                if (cur === c) render();
+            }).catch(() => {});
+        }
         if (c.dyn && !c.list) {   // [AGENT-EXP] 🗣 lista głosów przychodzi z offscreen
             c.list = [['', 'Automatycznie — wczytuję głosy…']];
             chrome.runtime.sendMessage({ action: 'BROWSER_TTS_VOICES' }, (r) => {
@@ -3244,7 +3351,7 @@ async function bufImportZip(file) {
         const en = lektorOn;
         const L = st && st.lektor, C = st && st.cenzor;
         const rows = [];
-        if (!st) rows.push('⚪ LEKTOR — brak danych z tej karty (odśwież stronę)');
+        if (!st) rows.push('⚪ LEKTOR — nie działa na tej karcie (odśwież stronę; nowa strona → dodaj ją do 📋 listy domen)');   // [AGENT-EXP] 2026-12-12: jaśniej niż „brak danych”
         else if (!en) rows.push('⚪ LEKTOR — wyłączony w popupie' + (L && L.source ? ' (ostatnio: ' + esc(L.source) + ')' : ''));
         else if (L && L.source) rows.push('🟢 LEKTOR — ' + esc(L.source) + (L.cues ? ' · ' + L.cues + ' kwestii' : ''));
         else rows.push('🔴 LEKTOR — brak napisów (nic nie widzi)');

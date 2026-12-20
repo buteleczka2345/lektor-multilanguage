@@ -16,9 +16,9 @@
         ['pol', 'Polski — w paczce'], ['eng', 'Angielski — w paczce'], ['pol+eng', 'Polski + angielski — w paczce'],
         ['chi_sim', 'Chiński uproszczony — w paczce'], ['chi_tra', 'Chiński tradycyjny — w paczce'],
         ['chi_sim+eng', 'Chiński upr. + angielski — w paczce'],
-        ['deu', 'Niemiecki (z internetu)'], ['fra', 'Francuski (z internetu)'], ['spa', 'Hiszpański (z internetu)'],
-        ['ita', 'Włoski (z internetu)'], ['rus', 'Rosyjski (z internetu)'], ['ukr', 'Ukraiński (z internetu)'],
-        ['jpn', 'Japoński (z internetu)'], ['kor', 'Koreański (z internetu)']
+        ['deu', 'Niemiecki — w paczce'], ['fra', 'Francuski — w paczce'], ['spa', 'Hiszpański — w paczce'],
+        ['ita', 'Włoski — w paczce'], ['rus', 'Rosyjski — w paczce'], ['ukr', 'Ukraiński — w paczce'],
+        ['jpn', 'Japoński — w paczce'], ['kor', 'Koreański — w paczce']
     ];
     let on = false, host = null, btn = null, menu = null, ocrBtn = null, langSel = null, info = null, ocrOn = false, busy = false, ocrChk = null, obEl = null, engSelEl = null, trSelEl = null, detSelEl = null, afChkEl = null, bigChkEl = null, bigSelEl = null, bigLinEl = null;   // [AGENT-EXP] trSelEl; afChkEl = 🎯 auto-ramka
 
@@ -166,9 +166,12 @@
         return document.documentElement;
     }
     function update() {
-        const want = on && document.visibilityState === 'visible' && !!document.querySelector('video') && !lowcaVisible();
+        // [AGENT-EXP] 2026-12-12: przy widocznym Łowcy (jego zielone CC w tym samym rogu) NIE chowamy się — przesuwamy się
+        // nad niego; inaczej znikało menu 🅾 OCR (np. na Facebooku, gdzie Łowca startuje sam z listy domen).
+        const want = on && document.visibilityState === 'visible' && !!document.querySelector('video');
         if (want) {
             if (!host) build();
+            host.style.bottom = lowcaVisible() ? '84px' : '18px';
             const t = mountTarget();
             if (host.parentNode !== t) t.appendChild(host);
         } else if (host && host.parentNode) {

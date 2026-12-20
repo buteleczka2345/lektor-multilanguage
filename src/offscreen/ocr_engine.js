@@ -5,7 +5,7 @@
 // Biblioteka ładuje się dopiero przy pierwszym rozpoznawaniu; po 2 min bez pracy silnik jest zwalniany.
 (function () {
     'use strict';
-    const BUNDLED = ['pol', 'eng', 'chi_sim', 'chi_tra']; // języki w paczce (ocr/*.traineddata.gz) — bez internetu
+    const BUNDLED = ['pol', 'eng', 'chi_sim', 'chi_tra', 'deu', 'fra', 'spa', 'ita', 'rus', 'ukr', 'jpn', 'kor']; // języki w paczce (ocr/*.traineddata.gz)
     const IDLE_MS = 2 * 60 * 1000;
     let lib = null, worker = null, workerLangs = '', initP = null, lastUse = 0;
 
@@ -33,15 +33,16 @@
             await dropWorker();
             const T = await loadLib();
             const list = langs.split('+').filter(Boolean);
-            const offline = list.every((l) => BUNDLED.includes(l));
+            // [AGENT-EXP] 2026-12-16 Chrome Web Store: języki OCR wyłącznie z paczki
+            const brak = list.filter((l) => !BUNDLED.includes(l));
+            if (brak.length) throw new Error('brak języka OCR w paczce: ' + brak.join(', '));
             const opts = {
                 workerPath: chrome.runtime.getURL('ocr/worker.min.js'),
                 // konkretny plik rdzenia: przy samym katalogu Tesseract 7 szuka też wariantu „relaxedsimd”, którego nie ma w paczce
                 corePath: chrome.runtime.getURL('ocr/' + (simdOk() ? 'tesseract-core-simd-lstm.wasm.js' : 'tesseract-core-lstm.wasm.js')),
+                langPath: chrome.runtime.getURL('ocr'), cacheMethod: 'none',
                 workerBlobURL: false, gzip: true, logger: () => {}
             };
-            // wszystkie języki w paczce → z folderu ocr/; inaczej z internetu (zapamiętane potem w pamięci rozszerzenia)
-            if (offline) { opts.langPath = chrome.runtime.getURL('ocr'); opts.cacheMethod = 'none'; }
             const w = await T.createWorker(list, 1, opts);
             try { await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }); } catch (e) { /* ignoruj */ }
             worker = w; workerLangs = langs;

@@ -175,7 +175,7 @@
             'kankerlijer', 'kankerlijers', 'kankerhoer', 'tyfuslijer', 'teringlijer',
             'mierenneuker', 'eikel', 'eikels', 'sukkel', 'sukkels',
             'slet', 'sletten', 'sletterig',
-            'reet', 'kont', 'kontgat', 'mietje', 'flikker', 'flikker op', 'opflikkeren',
+            'reet', 'kontgat', 'mietje', 'flikker', 'flikker op', 'opflikkeren',
             'opdonderen', 'optyfen', 'tyf op'],
         ru: ['блядь', 'бляди', 'бля', 'блять', 'блядский', 'блядская', 'блядина', 'блядки', 'блядство',
             'хуй', 'хуя', 'хую', 'хуе', 'хуем', 'хуи', 'хуёвый', 'хуёвая', 'хуйло', 'хуйня', 'хуйню', 'нахуй',

@@ -14,6 +14,41 @@ The acoustic models are those of Matcha-TTS-PL-v2 (credits below), exported as s
   were used during training and are not distributed.
 - Licence compatibility: MIT and CC BY 4.0 material may be adapted and shared under CC BY-SA 4.0 with attribution.
 
+## Vocoder: Vocos 22 kHz (`vocos-22khz-univ.onnx`, added to this extension, not part of Matcha-TTS-PL)
+
+- Model: Vocos-mel-22khz, Copyright (c) 2024 Language Technologies Unit, Barcelona Supercomputing Center (BSC-LT) —
+  https://huggingface.co/BSC-LT/vocos-mel-22khz — **Apache License 2.0** (`LICENSE-Apache-2.0-vocos.txt`).
+- File: ONNX version with added metadata, distributed by k2-fsa / sherpa-onnx (release `vocoder-models`),
+  https://github.com/k2-fsa/sherpa-onnx; included here unchanged.
+- Training data listed by the authors: LibriTTS-R (CC BY 4.0), LJSpeech (public domain), Festcat (CC BY-SA 3.0),
+  OpenSLR 69 Catalan (CC BY-SA 4.0).
+- Architecture and original code: H. Siuzdak, "Vocos: Closing the gap between time-domain and Fourier-based neural vocoders
+  for high-quality audio synthesis", arXiv:2306.00814 — https://github.com/gemelo-ai/vocos, under this licence:
+
+```
+MIT License
+
+Copyright (c) 2023 Charactr Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Code
 
 - `frontend/text.py`: text cleaners and symbol table from Matcha-TTS, S. Mehta, R. Tu, J. Beskow, É. Székely, G. E. Henter,

@@ -163,6 +163,11 @@ async function createOffscreenDocument() {
         reasons: ['AUDIO_PLAYBACK'],
         justification
     });
+    // [AGENT-EXP] 2026-12-18: nowy dokument = pusta pamięć nagrań. Skrypty stron zlecają wtedy zapas od nowa
+    // (lektor_scheduler.js) — gotowe kwestie wracają z dysku, reszta nagrywa się dalej.
+    chrome.tabs.query({}).then((tabs) => {
+        for (const t of tabs) chrome.tabs.sendMessage(t.id, { action: 'LEKTOR_OFFSCREEN_NEW' }).catch(() => {});
+    }).catch(() => {});
 }
 
 async function ensureOffscreen() {
@@ -355,27 +360,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.action === 'GET_TTS_SETTINGS') {
         // [AGENT-EXP] 2026-10-16 — przekazuje wybór Sherpa/Matcha do dokumentu offscreen.
         // [AGENT-EXP] Przekaż wybór silnika i lokalnych głosów także przy starcie dokumentu offscreen.
-        chrome.storage.local.get(['tempoMode', 'autoCatchup', 'readToEnd', 'compressor', 'liveBufTTLDays', 'ttsVolume', 'piperSpeed', 'offlineVoice', 'customVoice', 'builtinVoiceRemoved', 'censorEnabled', 'censorMode', 'censorCustomWords', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'matchaVoice', 'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'serverUrl', 'serverVoice', 'pronDict', 'shortenLong'], (items) => {
+        chrome.storage.local.get(['tempoMode', 'tempoMin', 'tempoMax', 'autoCatchup', 'readToEnd', 'compressor', 'liveBufTTLDays', 'ttsVolume', 'piperSpeed', 'offlineVoice', 'customVoice', 'builtinVoiceRemoved', 'censorEnabled', 'censorMode', 'censorCustomWords', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'phononVoice', 'matchaVoice', 'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'serverUrl', 'serverVoice', 'pronDict', 'shortenLong'], (items) => {
             sendResponse({
                 settings: {
-                    tempoMode: ['A', 'B', 'C'].indexOf(items.tempoMode) >= 0 ? items.tempoMode : 'A', // OPTIONS-PAGE
+                    tempoMode: ['A', 'B', 'C'].indexOf(items.tempoMode) >= 0 ? items.tempoMode : 'C', // OPTIONS-PAGE; [AGENT-EXP] 2026-12-05 domyślnie C
+                    tempoMin: Number(items.tempoMin) || 1, tempoMax: Number(items.tempoMax) || 1.5,   // [AGENT-EXP] 2026-12-05 suwaki tempa
                     autoCatchup: items.autoCatchup === undefined ? true : !!items.autoCatchup,
                     readToEnd: !!items.readToEnd,   // [AGENT-EXP] 2026-10-22: czytaj zawsze do końca
                     compressor: !!items.compressor,
                     liveBufTTLDays: Number(items.liveBufTTLDays) || 0,
                     ttsVolume: items.ttsVolume === undefined ? 100 : items.ttsVolume,
                     piperSpeed: Number(items.piperSpeed) || 1,
-                    ttsEngine: ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'server', 'supertonic', 'browser'].indexOf(items.ttsEngine) >= 0 ? items.ttsEngine : 'matcha',   // [AGENT-EXP] 2026-10-24: domyślnie Matcha 🌐
+                    ttsEngine: ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'server', 'supertonic', 'browser'].indexOf(items.ttsEngine) >= 0 ? items.ttsEngine : 'matcha',   // [AGENT-EXP] 2026-10-24: domyślnie Matcha 🌐
                     tts2Voice: typeof items.tts2Voice === 'string' ? items.tts2Voice : '',
                     audio8Voice: typeof items.audio8Voice === 'string' ? items.audio8Voice : 'default',
                     pocketVoice: typeof items.pocketVoice === 'string' && items.pocketVoice ? items.pocketVoice : 'ref',   // [AGENT-EXP]
                     omnivoiceVoice: typeof items.omnivoiceVoice === 'string' ? items.omnivoiceVoice : 'male, young adult, moderate pitch',   // [AGENT-EXP] OmniVoice ('' = losowy)
                     kokoroVoice: typeof items.kokoroVoice === 'string' && items.kokoroVoice ? items.kokoroVoice : 'pm_mateusz',   // [AGENT-EXP] 2026-10-27 Kokoro
+                    phononVoice: typeof items.phononVoice === 'string' && items.phononVoice ? items.phononVoice : 'default',   // [AGENT-EXP] 2026-12-18 Phonon
                     serverUrl: typeof items.serverUrl === 'string' && items.serverUrl ? items.serverUrl : 'ws://127.0.0.1:9000',   // [FIX 2026-11-02] Serwer lokalny — własny adres
                     serverVoice: typeof items.serverVoice === 'string' ? items.serverVoice : '',
                     pronDict: typeof items.pronDict === 'string' ? items.pronDict : '',   // [FIX 2026-11-02] 🗣 słownik wymowy
                     shortenLong: items.shortenLong === true,   // [FIX 2026-11-02] ✂ skracanie za długich kwestii (AI)
-                    matchaVoice: typeof items.matchaVoice === 'string' && items.matchaVoice ? items.matchaVoice : 'web:male_voxcpm_2:elegancki',   // [AGENT-EXP] 2026-10-17 Matcha: głos z VOICES serwer_matcha.py; 2026-10-24: domyślnie w przeglądarce (matcha_web)
+                    matchaVoice: typeof items.matchaVoice === 'string' && items.matchaVoice ? items.matchaVoice : 'web:male_voxcpm_4:elegancki',   // [AGENT-EXP] 2026-10-17 Matcha: głos z VOICES serwer_matcha.py; 2026-10-24: domyślnie w przeglądarce (matcha_web)
                     ...supertonicSettings(items),   // [VOX] Supertonic: głos, jakość, CPU/GPU
                     browserVoice: typeof items.browserVoice === 'string' ? items.browserVoice : '',   // [AGENT-EXP] 2026-10-21: 🗣 głos przeglądarki
                     offlineVoice: SHERPA_VOICE,
@@ -398,6 +405,8 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     const patch = {};
     if (changes.tempoMode) patch.tempoMode = changes.tempoMode.newValue; // OPTIONS-PAGE
+    if (changes.tempoMin) patch.tempoMin = changes.tempoMin.newValue;   // [AGENT-EXP] 2026-12-05
+    if (changes.tempoMax) patch.tempoMax = changes.tempoMax.newValue;
     if (changes.autoCatchup) patch.autoCatchup = changes.autoCatchup.newValue;
     if (changes.readToEnd) patch.readToEnd = changes.readToEnd.newValue;   // [AGENT-EXP] 2026-10-22
     if (changes.compressor) patch.compressor = changes.compressor.newValue;
@@ -412,11 +421,16 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.pocketVoice) patch.pocketVoice = changes.pocketVoice.newValue;   // [AGENT-EXP] Pocket-TTS-PL
     if (changes.omnivoiceVoice) patch.omnivoiceVoice = changes.omnivoiceVoice.newValue;   // [AGENT-EXP] OmniVoice
     if (changes.kokoroVoice) patch.kokoroVoice = changes.kokoroVoice.newValue;   // [AGENT-EXP] 2026-10-27 Kokoro
+    if (changes.phononVoice) patch.phononVoice = changes.phononVoice.newValue;   // [AGENT-EXP] 2026-12-18 Phonon
     if (changes.serverUrl) patch.serverUrl = changes.serverUrl.newValue;   // [FIX 2026-11-02] Serwer lokalny — własny adres
     if (changes.serverVoice) patch.serverVoice = changes.serverVoice.newValue;
     if (changes.pronDict) patch.pronDict = changes.pronDict.newValue || '';   // [FIX 2026-11-02]
     if (changes.shortenLong) patch.shortenLong = changes.shortenLong.newValue === true;
     if (changes.matchaVoice) patch.matchaVoice = changes.matchaVoice.newValue;   // [AGENT-EXP] Matcha-TTS-PL
+    if (changes.matchaWokoder) patch.matchaWokoder = changes.matchaWokoder.newValue;
+    if (changes.matchaWorkery) patch.matchaWorkery = changes.matchaWorkery.newValue;
+    if (changes.phononTemp) patch.phononTemp = changes.phononTemp.newValue;   // 2026-12-18 Phonon: ekspresja
+    if (changes.phononWatki) patch.phononWatki = changes.phononWatki.newValue;   // [AGENT-EXP] 2026-12-18 Phonon 🌐   // [AGENT-EXP] 2026-12-18   // [AGENT-EXP] 2026-12-09: Vocos / HiFi-GAN
     if (changes.matchaWebTryb) patch.matchaWebTryb = changes.matchaWebTryb.newValue;   // [AGENT-EXP] 2026-10-24: wariant Matcha 🌐
     if (changes.supertonicVoice) patch.supertonicVoice = changes.supertonicVoice.newValue;   // [VOX] Supertonic
     if (changes.supertonicSteps) patch.supertonicSteps = changes.supertonicSteps.newValue;
@@ -602,9 +616,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // [AGENT-EXP] 2026-10-21: router mowy napisany od nowa (Multilektor). Każde zlecenie dla dokumentu lektora dostaje
 // aktualny silnik i głosy ze storage — pierwsza kwestia po zmianie ustawienia trafia od razu do właściwego silnika.
-const TTS_KEYS = ['engine', 'piperSpeed', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'matchaVoice', 'serverUrl', 'serverVoice',
-    'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'matchaWebTryb', 'lookaheadMin'];   // [AGENT-EXP] 2026-10-25: lookaheadMin → bramka zapasu   // [AGENT-EXP] 2026-10-24: matchaWebTryb
-const TTS_ENGINES = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'server', 'supertonic', 'browser'];
+const TTS_KEYS = ['engine', 'piperSpeed', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'phononVoice', 'matchaVoice', 'serverUrl', 'serverVoice',
+    'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'matchaWebTryb', 'matchaWokoder', 'matchaWorkery', 'phononWatki', 'phononTemp', 'lookaheadMin'];   // [AGENT-EXP] 2026-12-18: + phononWatki   // [AGENT-EXP] 2026-12-18: matchaWorkery
+      // [AGENT-EXP] 2026-10-25: lookaheadMin → bramka zapasu   // [AGENT-EXP] 2026-10-24: matchaWebTryb
+const TTS_ENGINES = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'server', 'supertonic', 'browser'];
 const str = (v, dflt, allowEmpty) => (typeof v === 'string' && (allowEmpty || v) ? v : dflt);
 async function ttsEngineFields(withSpeed) {
     const s = await chrome.storage.local.get(TTS_KEYS);
@@ -616,11 +631,16 @@ async function ttsEngineFields(withSpeed) {
         pocketVoice: str(s.pocketVoice, 'ref'),
         omnivoiceVoice: str(s.omnivoiceVoice, 'male, young adult, moderate pitch', true),   // '' = losowy
         kokoroVoice: str(s.kokoroVoice, 'pm_mateusz'),   // [AGENT-EXP] 2026-10-27 Kokoro
+        phononVoice: str(s.phononVoice, 'default'),   // [AGENT-EXP] 2026-12-18 Phonon
         serverUrl: str(s.serverUrl, 'ws://127.0.0.1:9000'),   // [FIX 2026-11-02] Serwer lokalny — własny adres
         serverVoice: str(s.serverVoice, '', true),
-        matchaVoice: str(s.matchaVoice, 'web:male_voxcpm_2:elegancki'),   // [AGENT-EXP] 2026-10-24
+        matchaVoice: str(s.matchaVoice, 'web:male_voxcpm_4:elegancki'),   // [AGENT-EXP] 2026-10-24
         ...supertonicSettings(s),   // [VOX] Supertonic: głos, jakość, CPU/GPU
         browserVoice: str(s.browserVoice, '', true),   // 🗣 głos przeglądarki ('' = automatycznie)
+        matchaWokoder: s.matchaWokoder === 'hifigan' ? 'hifigan' : 'vocos',   // [AGENT-EXP] 2026-12-09: domyślnie Vocos
+        matchaWorkery: Number(s.matchaWorkery) || 2,   // [AGENT-EXP] 2026-12-18: ile workerów Matchy 🌐
+        phononWatki: Number(s.phononWatki) || 4,
+        phononTemp: Number(s.phononTemp) || 0.9,   // 2026-12-18 Phonon: ekspresja (temperatura)   // [AGENT-EXP] 2026-12-18: wątki Phonon 🌐
         matchaWebTryb: s.matchaWebTryb === 'cpu_fp32' ? 'cpu_fp32' : 'kombi',   // [AGENT-EXP] 2026-10-24: wariant Matcha 🌐
         lookaheadMin: Number.isFinite(Number(s.lookaheadMin)) && s.lookaheadMin !== undefined ? Number(s.lookaheadMin) : 3   // [AGENT-EXP] 2026-10-25: suwak zapasu dla bramki w offscreen
     };
@@ -982,7 +1002,9 @@ const LOWCA_LEKTOR_TOP = ['assets/i18n_en.js', 'assets/i18n.js', 'assets/lektor-
 const LOWCA_BUILTIN = /(^|\.)(netflix\.com|youtube\.com|youtube-nocookie\.com|primevideo\.com|amazon\.com|iq\.com|iqiyi\.com|dailymotion\.com|dai\.ly|rumble\.com|viki\.com|wetv\.vip|bilibili\.com|bilibili\.tv|hbomax\.com|max\.com)$/;   // [AGENT-EXP] 2026-11-06: HBO Max ma lektora w manifeście (jak Netflix) — bez dokładania z Łowcy
 // [FIX 2026-11-16] Facebook = WYŁĄCZONY: manifest nie wstrzykuje tam żadnych skryptów (ani lektora, ani cenzora),
 // a ta reguła blokuje dołożenie lektora/Łowcy z pamięci „⬇ całe napisy”/Łowcy (lowcaSites) i z lowcaEnsureLektor.
-const LOWCA_CENSOR_ONLY = /(^|\.)facebook\.com$/;
+// [AGENT-EXP] 2026-12-12: Facebook z powrotem WŁĄCZONY (decyzja użytkownika) — działa jak każda strona Łowcy
+// (lowcaSites, 📌 źródło, lowcaEnsureLektor, lista domen). Reguła zostaje pusta; wpisz domenę, by znów ją zablokować.
+const LOWCA_CENSOR_ONLY = /(?!)/;
 
 const LOWCA_SCRIPT_IDS = ['lowca-auto-isolated', 'lowca-auto-main', 'lowca-auto-lektor', 'lowca-auto-top', 'lowca-auto-cenzor-main', 'lowca-auto-cenzor-bridge'];   // [AGENT-EXP] 2026-10-25: + 🤐 cenzor
 
@@ -1042,9 +1064,12 @@ async function lowcaSyncScriptsNow() {
         // [FIX 2026-11-02] 📋 tylko strony dozwolone przez listy domen — na pozostałych Łowca nie startuje (zero procesora)
         const lists = await chrome.storage.local.get(['domainListsOn', 'domainWhitelist', 'domainBlacklist']);
         const black = lists.domainListsOn === false ? [] : DL.parse(lists.domainBlacklist);
-        const tops = Object.keys(sites).filter((h) => !LOWCA_BUILTIN.test(h) && !LOWCA_CENSOR_ONLY.test(h) && !DL.state(h, '', lists).asleep);
+        // [AGENT-EXP] 2026-12-12: włączona domena z listy (Ustawienia → 📋 Domeny lektora) = lektor + Łowca startują tam same,
+        // jak na stronie zapamiętanej przez Łowcę (wcześniej lista tylko pozwalała, a nic nie uruchamiało lektora).
+        const listed = lists.domainListsOn === false ? [] : DL.parse(lists.domainWhitelist);
+        const tops = [...new Set(Object.keys(sites).concat(listed))].filter((h) => !LOWCA_BUILTIN.test(h) && !LOWCA_CENSOR_ONLY.test(h) && !DL.state(h, '', lists).asleep);
         const all = new Set(tops);
-        tops.forEach((h) => (sites[h].frames || []).forEach((f) => { if (!LOWCA_BUILTIN.test(f) && !LOWCA_CENSOR_ONLY.test(f) && !DL.matches(f, black)) all.add(f); }));
+        tops.forEach((h) => ((sites[h] && sites[h].frames) || []).forEach((f) => { if (!LOWCA_BUILTIN.test(f) && !LOWCA_CENSOR_ONLY.test(f) && !DL.matches(f, black)) all.add(f); }));
         const reg = await chrome.scripting.getRegisteredContentScripts({ ids: LOWCA_SCRIPT_IDS }).catch(() => []);
         if (reg.length) await chrome.scripting.unregisterContentScripts({ ids: reg.map((r) => r.id) }).catch(() => {});
         const allM = lowcaMatches(all), topM = lowcaMatches(tops);

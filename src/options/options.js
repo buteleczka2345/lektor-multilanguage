@@ -9,7 +9,19 @@ const SCHEMA = [
   // Głos dla serwerów (Matcha, XTTS, Pocket…) dalej wybiera się w popupie.
   // [FIX 2026-11-02] bez dubli: silnik, głos, sprzęt i jakość Supertonic wybiera się TYLKO w popupie („🗣 Silnik mowy”).
   // Tu zostały narzędzia, których popup nie ma: test lektora, restart Supertonic, instrukcja NVIDIA i stan silnika.
-  { sec: '🗣 Silnik mowy — narzędzia', id: 'engineSec', sub: 'Silnik, głos, sprzęt (CPU / GPU) i jakość wybierasz w popupie, w karcie „🗣 Silnik mowy”. Tu: test lektora, restart silnika Supertonic i jego stan.', items: [] },
+  { sec: '🗣 Silnik mowy — narzędzia', id: 'engineSec', sub: 'Silnik, głos, sprzęt (CPU / GPU) i jakość wybierasz w popupie, w karcie „🗣 Silnik mowy”. Tu: test lektora, restart silnika Supertonic i jego stan.', items: [
+    // [AGENT-EXP] 2026-12-09: matcha_web/matcha.worker.js vocoderSession
+    { k: 'matchaWokoder', t: 'select', def: 'vocos', label: '🎚 Wokoder Matchy 🌐 (brzmienie)', hint: 'Vocos = lepsze brzmienie, wbudowany w rozszerzenie; działa z każdym głosem Matcha w przeglądarce (z pliku i z „Języków świata”). HiFi-GAN = wokoder z pliku głosu. Nie dotyczy głosów „pełnych” (jeden plik).', options: [
+      ['vocos', 'Vocos (domyślny)'], ['hifigan', 'HiFi-GAN']] },
+    // [AGENT-EXP] 2026-12-18: matcha_web/engine.js setPoolSize
+    { k: 'matchaWorkery', t: 'select', def: '2', label: '⚙ Workery Matchy 🌐 (szybkość nagrywania do przodu)', hint: 'Ile zdań Matcha liczy naraz na procesorze. Więcej = szybciej rośnie zapas, ale mocniej obciąża procesor i pamięć (każdy worker wczytuje głos, ok. 100 MB). Na słabym komputerze film może się przycinać.', options: [
+      ['1', '1'], ['2', '2 (domyślnie)'], ['3', '3'], ['4', '4']] },
+    // [AGENT-EXP] 2026-12-18 Phonon 🌐: liczba wątków WASM (offscreen.js phononWebSynthesize)
+    { k: 'phononWatki', t: 'select', def: '4', label: '⚙ Wątki Phonon 🌐 (szybkość liczenia)', hint: 'Na ilu wątkach procesora Phonon w przeglądarce liczy jedno zdanie. Więcej = szybciej (pomiar: 1 wątek ok. 2 s na zdanie, 4 wątki ok. 1,1 s, 6 wątków ok. 0,9 s), ale mocniej obciąża procesor. Zmiana wczytuje model od nowa; nagrania zostają.', options: [
+      ['1', '1'], ['2', '2'], ['4', '4 (domyślnie)'], ['6', '6']] },
+    // 2026-12-18 Phonon: temperatura syntezy (offscreen.js phononTemp → serwer :9600 i Phonon 🌐)
+    { k: 'phononTemp', t: 'range', def: 0.9, min: 0.1, max: 1.2, step: 0.05, fmt: (v) => String(Math.round(v * 100) / 100).replace('.', ','), label: '🎭 Ekspresja Phonon (intonacja)', hint: 'Wyżej = żywsza melodia zdań (pytania, wykrzyknienia). 0,3 = płasko (stare ustawienie), 0,9 = domyślnie. Powyżej 1 głos może bełkotać. Zmiana = zdania liczone od nowa.' }
+  ] },
   // [AGENT-EXP] 2026-10-17: sekcja „🎙 Silnik lektora” usunięta — silnik i głos wybiera się w popupie
   // (🗣 Silnik mowy + Głos); buforowanie w pauzie / w tle też jest w popupie.
   // [FIX 2026-11-02] ✂ / 🗣 — tekst lektora przed syntezą (src/offscreen/offscreen.js: shortenText, pronApply)
@@ -18,9 +30,12 @@ const SCHEMA = [
     { k: 'pronDict', t: 'textarea', def: '', label: '🗣 Słownik wymowy', hint: 'Jedna reguła w linii: tekst => jak czytać, np. Netflix => Netfliks, AI => aj aj, Mr. => mister. Całe słowa, wielkość liter bez znaczenia; # na początku linii = komentarz.' }
   ]},
   // [FIX 2026-11-02] „Auto-nadrabianie” tylko w popupie (karta prędkości) — było w obu miejscach
-  { sec: '⏩ Tempo', sub: 'Jak lektor nadąża za przyspieszonym filmem (np. 1.5×). Auto-nadrabianie (najwyżej 1,8×) włączasz w popupie, przy prędkości lektora.', items: [
-    { k: 'tempoMode', t: 'select', def: 'A', label: 'Wariant tempa', hint: 'A — jak film, B — połowa przyspieszenia, C — stałe tempo', options: [
+  // [AGENT-EXP] 2026-12-05: suwaki Najwolniej / Najszybciej (było na sztywno 0,5× i 1,8×) — offscreen.js clampSpeed
+  { sec: '⏩ Tempo', sub: 'Jak lektor nadąża za przyspieszonym filmem (np. 1.5×). Auto-nadrabianie (do limitu „Najszybciej”) włączasz w popupie, przy prędkości lektora.', items: [
+    { k: 'tempoMode', t: 'select', def: 'C', label: 'Wariant tempa', hint: 'A — jak film, B — połowa przyspieszenia, C — stałe tempo', options: [
       ['A', 'A — Za wideo 1:1'], ['B', 'B — Za wideo łagodnie'], ['C', 'C — Stałe tempo']] },
+    { k: 'tempoMin', t: 'range', def: 1, min: 0.5, max: 1.5, step: 0.05, fmt: (v) => String(Math.round(v * 100) / 100).replace('.', ',') + '×', label: '🐢 Najwolniej', hint: 'Lektor nigdy nie mówi wolniej (np. gdy film jest zwolniony).' },
+    { k: 'tempoMax', t: 'range', def: 1.5, min: 1, max: 3, step: 0.05, fmt: (v) => String(Math.round(v * 100) / 100).replace('.', ',') + '×', label: '🐇 Najszybciej', hint: 'Lektor nigdy nie mówi szybciej — dotyczy prędkości z popupu, przyspieszonego filmu i auto-nadrabiania.' },
     { k: 'compressor', t: 'bool', def: false, label: 'Anty-trzask', hint: 'Kompresor na wyjściu lektora' }
   ]},
   { sec: '🗂️ Karty i pauza', sub: 'Zachowanie przy wielu kartach i pauzie.', items: [
@@ -211,23 +226,60 @@ function applyValues(data) {
 // [FIX 2026-11-02] 📋 przełącznik „Tylko domeny z listy” (domainListsOn, domyślnie WŁ.) i „📥 Wpisz domeny lektora”;
 // zasady list w assets/domain_lists.js (te same w skryptach stron, w tle i w popupie).
 function buildDomainLists() {
-  const s = section('📋 Białe i czarne listy domen', 'Biała lista: lektor uruchamia się TYLKO na tych domenach (i ich subdomenach, np. youtube.com → m.youtube.com) — na pozostałych stronach nie działa i nie zużywa procesora. Czarna lista: tu lektor zawsze milczy. Jedna domena na linię; linie z # lub // to komentarze.', true, 'domeny');
-  s.appendChild(buildRow({ k: 'domainListsOn', t: 'bool', def: true, label: '📋 Tylko domeny z listy', hint: 'Włączone (domyślnie): działają obie listy. Wyłączone: lektor działa na każdej stronie, na której się uruchomi — listy zostają zapisane na później. Ten sam przełącznik jest w popupie.' }));
-  const wrap = el('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:10px;' });
-  const mk = (key, title, ph) => {
-    const box = el('div');
-    box.appendChild(el('b', { style: 'font-size:13px;' }, title));
-    const ta = el('textarea', { placeholder: ph, spellcheck: 'false' });
-    let t = null;
-    ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => save({ [key]: ta.value }), 500); });
-    box.appendChild(ta);
-    wrap.appendChild(box);
-    return ta;
+  // [AGENT-EXP] 2026-12-12: zamiast dwóch pól tekstowych — jedna lista domen z przełącznikiem 🟢/⚪ i 🗑 przy każdej
+  // oraz polem „➕ Dodaj”. Zapis bez zmian: włączone = domainWhitelist, wyłączone = dodatkowo domainBlacklist
+  // (czarna wygrywa), więc popup, tło i skrypty stron działają jak dotąd. Logika: __LektorDomains.rows / removeHost.
+  const D0 = window.__LektorDomains;
+  const s = section('📋 Domeny lektora', 'Lektor uruchamia się TYLKO na włączonych domenach (i ich subdomenach, np. youtube.com → m.youtube.com) — na pozostałych stronach nie działa i nie zużywa procesora. Wyłączona domena zostaje na liście: tam lektor milczy, dopóki jej nie włączysz.', true, 'domeny');
+  s.appendChild(buildRow({ k: 'domainListsOn', t: 'bool', def: true, label: '📋 Tylko domeny z listy', hint: 'Włączone (domyślnie): lektor tylko na włączonych domenach z listy. Wyłączone: lektor działa na każdej stronie, na której się uruchomi — lista zostaje zapisana na później. Ten sam przełącznik jest w popupie.' }));
+  // wl / bl trzymają tekst list (jak dawniej pola tekstowe) — przypisanie .value od razu odświeża listę
+  const st = { w: '', b: '' };
+  const wl = { get value() { return st.w; }, set value(v) { st.w = String(v || ''); render(); } };
+  const bl = { get value() { return st.b; }, set value(v) { st.b = String(v || ''); render(); } };
+  const addRow = el('div', { style: 'display:flex;gap:8px;margin-top:10px;' });
+  const addIn = el('input', { type: 'text', placeholder: 'wpisz domenę albo wklej adres strony, np. cda.pl', spellcheck: 'false', style: 'flex:1;' });
+  const addBtn = el('button', { class: 'btn', type: 'button' }, '➕ Dodaj');
+  addRow.appendChild(addIn); addRow.appendChild(addBtn);
+  s.appendChild(addRow);
+  const addInfo = el('div', { class: 'note' }, '');
+  s.appendChild(addInfo);
+  const listBox = el('div', { style: 'margin-top:8px;max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px 10px;background:rgba(0,0,0,.2);' });
+  s.appendChild(listBox);
+  const commit = (patch) => { if ('domainWhitelist' in patch) st.w = patch.domainWhitelist; if ('domainBlacklist' in patch) st.b = patch.domainBlacklist; save(patch); render(); };
+  // włączenie: zdejmij z czarnej listy domenę i wpisy, które ją obejmują (cda.pl przy ebd.cda.pl)
+  const unblock = (d) => { let b = st.b; D0.parse(b).forEach((x) => { if (D0.matches(d, [x])) b = D0.removeHost(b, x); }); return b; };
+  function render() {
+    listBox.textContent = '';
+    const rows = D0.rows(st.w, st.b);
+    if (!rows.some((r) => r.d)) listBox.appendChild(el('div', { class: 'note', style: 'padding:8px 0;' }, '🌍 Lista jest pusta — lektor działa wszędzie. Dodaj domenę powyżej albo kliknij „📥 Wpisz domeny lektora”.'));
+    rows.forEach((r) => {
+      if (r.head != null) { listBox.appendChild(el('div', { style: 'margin:10px 0 2px;font-size:12px;opacity:.65;' }, r.head)); return; }
+      const line = el('div', { style: 'display:flex;align-items:center;gap:10px;padding:3px 0;' + (r.on ? '' : 'opacity:.5;') });
+      const sw = el('label', { class: 'sw', title: r.on ? 'Włączona — kliknij, by wyłączyć lektora na tej domenie' : 'Wyłączona — kliknij, by włączyć' });
+      const cb = el('input', { type: 'checkbox' });
+      cb.checked = r.on;
+      cb.addEventListener('change', () => {
+        if (cb.checked) commit({ domainBlacklist: unblock(r.d) });
+        else commit({ domainBlacklist: D0.addHost(st.b, r.d) || st.b });
+      });
+      sw.appendChild(cb); sw.appendChild(el('span'));
+      const name = el('span', { style: 'flex:1;font:13px ui-monospace,Consolas,monospace;' + (r.on ? '' : 'text-decoration:line-through;') }, r.d);
+      const del = el('button', { class: 'btn', type: 'button', title: 'Usuń domenę z listy', style: 'padding:2px 8px;' }, '🗑');
+      del.addEventListener('click', () => commit({ domainWhitelist: D0.removeHost(st.w, r.d), domainBlacklist: D0.removeHost(st.b, r.d) }));
+      line.appendChild(sw); line.appendChild(name); line.appendChild(del);
+      listBox.appendChild(line);
+    });
+  }
+  const addDomain = () => {
+    const d = D0.norm(addIn.value);
+    if (!d) { addInfo.textContent = '⚠ To nie wygląda na domenę.'; return; }
+    const w = D0.addHost(st.w, d) || st.w;
+    commit({ domainWhitelist: w, domainBlacklist: unblock(d) });
+    addInfo.textContent = '➕ Dodano i włączono: ' + d;
+    addIn.value = '';
   };
-  const wl = mk('domainWhitelist', '✅ Biała lista (tylko te domeny)', 'np.:\nyoutube.com\nnetflix.com');
-  const bl = mk('domainBlacklist', '⛔ Czarna lista (lektor wyłączony)', 'np.:\nrumble.com');
-  wl.style.minHeight = '220px';
-  s.appendChild(wrap);
+  addBtn.addEventListener('click', addDomain);
+  addIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') addDomain(); });
   const row = el('div', { class: 'btn-row', style: 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;' });
   const fillBtn = el('button', { class: 'btn', type: 'button', title: 'Serwisy z lektorem wbudowanym, strony zapamiętane przez Łowcę (z odtwarzaczami), Kreator napisów, strony z napisami z pliku / baz, OCR. Niczego nie usuwa.' }, '📥 Wpisz domeny lektora');
   const fillInfo = el('span', { class: 'note' }, '');
@@ -237,20 +289,20 @@ function buildDomainLists() {
     chrome.storage.local.get(D.SOURCE_KEYS, (all) => {
       const r = D.fill(wl.value, Object.assign({}, all || {}, { domainWhitelist: wl.value, domainBlacklist: bl.value }));
       if (!r.added.length) { fillInfo.textContent = '✔ Wszystkie domeny lektora już są na liście.'; return; }
-      wl.value = r.text;
-      save({ domainWhitelist: r.text });
+      commit({ domainWhitelist: r.text });
       fillInfo.textContent = '➕ Dopisano: ' + r.added.join(', ');
     });
   });
   row.appendChild(fillBtn); row.appendChild(fillInfo);
   s.appendChild(row);
-  s.appendChild(el('div', { class: 'note' }, 'Zmiana działa od razu na otwartych kartach. Domena z czarnej listy zawsze wygrywa z białą. Liczy się strona z paska adresu — odtwarzacz w ramce z innej domeny działa razem z nią. Nową stronę dopiszesz też w popupie („📋 ➕ Dodaj tę stronę”); „🔍 Szukaj napisów” i „🌐 bazy napisów” dopisują ją same. Pusta biała lista = lektor wszędzie.'));
+  s.appendChild(el('div', { class: 'note' }, 'Zmiana działa od razu na otwartych kartach. Liczy się strona z paska adresu — odtwarzacz w ramce z innej domeny działa razem z nią (wyłączona domena milczy też jako ramka na innych stronach). Nową stronę dopiszesz też w popupie („📋 ➕ Dodaj tę stronę”); „🔍 Szukaj napisów” i „🌐 bazy napisów” dopisują ją same. Pusta lista = lektor wszędzie.'));
   fields.__domainWl = { ta: wl }; fields.__domainBl = { ta: bl };
-  // zmiana z popupu („➕ Dodaj tę stronę”) albo z tła (Łowca) — pokaż od razu, chyba że ktoś właśnie pisze w polu
+  // zmiana z popupu („➕ Dodaj tę stronę”) albo z tła (Łowca) — pokaż od razu
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area !== 'local') return;
-    if (ch.domainWhitelist && document.activeElement !== wl) wl.value = String(ch.domainWhitelist.newValue || '');
-    if (ch.domainBlacklist && document.activeElement !== bl) bl.value = String(ch.domainBlacklist.newValue || '');
+    if (ch.domainWhitelist) st.w = String(ch.domainWhitelist.newValue || '');
+    if (ch.domainBlacklist) st.b = String(ch.domainBlacklist.newValue || '');
+    if (ch.domainWhitelist || ch.domainBlacklist) render();
   });
 }
 
@@ -1082,7 +1134,7 @@ let engineLive = null;
 const engineState = { engine: 'matcha', backend: 'cpu' };
 const ENGINE_NAMES = { matcha: 'Matcha-TTS-PL 🌐', sherpa: 'Sherpa / Piper', browser: 'Głos przeglądarki', supertonic: 'Supertonic 3',
   server: 'Serwer lokalny — własny adres', xtts: 'XTTS v2 (serwer :8000)', audio8: 'Audio8 ONNX (serwer :9300)', f5: 'Lektor Marek F5-TTS (serwer :9400)',
-  pocket: 'Pocket-TTS-PL (serwer :9200)', omnivoice: 'OmniVoice (serwer :9100)', kokoro: 'Kokoro (serwer :9500)' };
+  pocket: 'Pocket-TTS-PL (serwer :9200)', omnivoice: 'OmniVoice (serwer :9100)', kokoro: 'Kokoro (serwer :9500)', phonon: 'Phonon PL (serwer :9600)' };
 function syncEngineRows() {
   chrome.storage.local.get(['ttsEngine', 'engineBackend'], (r) => {
     engineState.engine = (r && r.ttsEngine) || 'matcha';

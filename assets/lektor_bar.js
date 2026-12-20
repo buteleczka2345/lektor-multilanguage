@@ -369,7 +369,7 @@
         var narrow = W < 420;   // [FIX 2026-11-22] mały odtwarzacz — krótsza etykieta, bez „📍 źródła”
         // [AGENT-EXP] 2026-11-29: 🔇 wyciszenia cenzora (z cenzor_bridge co 1,5 s); czasy mają już przesunięcie napisów
         var marks = [];
-        try { var cz = window.__LEKTOR_CENSOR__; if (cz && cz.on && Array.isArray(cz.marks)) marks = cz.marks; } catch (e) {}
+        try { var cz = window.__LEKTOR_CENSOR__; if (cz && Array.isArray(cz.marks)) marks = cz.marks; } catch (e) {}
         var sig = marks.length + '|' + (marks.length ? marks[0][0] + '-' + marks[marks.length - 1][1] : '') + '|' + W + '|' + dpr + '|' + off + '|' + list.length + '|' + s.ready + '|' + s.rec + '|' + s.aheadN + '|' + Math.round(now / 250)
             + '|' + (stats ? stats.skipped10m + '/' + stats.lagAvgMs : '') + '|' + limitMs + '|' + (d.soft ? 's' : (d.live ? 'l' : ''));
         if (sig === lastSig) return;
@@ -421,7 +421,10 @@
         } else {
             // [AGENT-EXP] 2026-11-16: krótko — pozycja, zapas i limit. Licznik „gotowe/wszystkie” tylko tam, gdzie
             // naprawdę jest tłumaczenie (na Netflixie wszystkie kwestie mają tekst, więc 668/668 to szum).
-            lbl.textContent = pos + ' · 🔊 zapas ' + mmss(s.aheadEnd - now) + (limitMs > 0 ? ' / ' + mmss(limitMs) : '')
+            // 2026-12-18: + do której minuty FILMU sięga gotowy zapas (bez dziur) — przy długim buforze czytelniej niż sam czas
+            lbl.textContent = pos + ' · 🔊 zapas ' + mmss(s.aheadEnd - now)
+                + (!narrow && s.aheadEnd > now + 1000 ? ' (do ' + clock(s.aheadEnd) + ')' : '')
+                + (limitMs > 0 ? ' / ' + mmss(limitMs) : '')
                 + (d.noTranslate || narrow ? '' : ' · ' + s.ready + '/' + list.length) + extra;
         }
         var src = null;

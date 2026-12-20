@@ -146,9 +146,42 @@
         return (text.trim() ? text.replace(/\s+$/, '') + '\n' : '') + d + '\n';
     }
 
+    // [AGENT-EXP] 2026-12-12: usuwa domenę d z tekstu listy (całą linię, gdy zostaje pusta; komentarze bez zmian).
+    function removeHost(text, d) {
+        d = norm(d);
+        var out = [];
+        String(text || '').split(/\r?\n/).forEach(function (line) {
+            var code = line.replace(/(^|\s)(#|\/\/).*$/, '');
+            var toks = code.split(/[\s,;]+/).filter(Boolean);
+            var keep = toks.filter(function (t) { return norm(t) !== d; });
+            if (keep.length === toks.length) out.push(line);
+            else if (keep.length) out.push(keep.join(' '));
+        });
+        return out.join('\n');
+    }
+    // [AGENT-EXP] 2026-12-12: wiersze listy z przełącznikami w Ustawieniach: { head } (linia-komentarz z białej listy)
+    // albo { d, on }. Wyłączona domena = dopisana do czarnej listy (zostaje na białej, w swoim miejscu);
+    // domeny tylko z czarnej listy idą na koniec pod nagłówkiem „Wyłączone”.
+    function rows(wlText, blText) {
+        var bl = parse(blText), seen = {}, out = [];
+        String(wlText || '').split(/\r?\n/).forEach(function (line) {
+            var t = line.trim();
+            if (/^(#|\/\/)/.test(t)) { out.push({ head: t.replace(/^(#|\/\/)\s*/, '') }); return; }
+            parse(line).forEach(function (d) {
+                if (seen[d]) return;
+                seen[d] = 1;
+                out.push({ d: d, on: !matches(d, bl) });
+            });
+        });
+        var rest = bl.filter(function (d) { return !seen[d]; });
+        if (rest.length) out.push({ head: 'Wyłączone' });
+        rest.forEach(function (d) { out.push({ d: d, on: false }); });
+        return out;
+    }
+
     G.__LektorDomains = {
         BUILTIN: BUILTIN, SOURCE_KEYS: SOURCE_KEYS, LIST_KEYS: LIST_KEYS,
         norm: norm, parse: parse, hostOf: hostOf, matches: matches, state: state, patterns: patterns,
-        collect: collect, fill: fill, addHost: addHost
+        collect: collect, fill: fill, addHost: addHost, removeHost: removeHost, rows: rows
     };
 })(typeof globalThis !== 'undefined' ? globalThis : (typeof self !== 'undefined' ? self : window));

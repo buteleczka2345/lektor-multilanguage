@@ -83,7 +83,7 @@
       chrome.storage.local.get('domainSubPin', function (r) {
         var m = (r && r.domainSubPin) || {};
         var e = m[host] || null;
-        try { window.postMessage({ __lowca: 'cmd', cmd: 'pin', on: !!(e && e.on), label: (e && e.label) || '' }, '*'); } catch (e2) {}
+        try { window.postMessage({ __lowca: 'cmd', cmd: 'pin', on: !!(e && e.on), label: (e && e.label) || '', url: (e && e.url) || '' }   /* [AGENT-EXP] 2026-12-12: url → Łowca rozpoznaje zapamiętane źródło */, '*'); } catch (e2) {}
       });
     } catch (e) {}
   }

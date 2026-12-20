@@ -1,5 +1,5 @@
 // [AGENT-EXP] 2026-10-24: kopia cleaner.js ze Space machinekind/matcha-tts-pl-v2 (MIT). Zmiany: espeak-phonemizer
-// i symbole z plików w rozszerzeniu zamiast CDN (MV3 nie ładuje kodu z sieci).
+// i symbole z plików w rozszerzeniu.
 // Browser port of matcha_patch/polish_cleaners.py + polish_mixed_cleaners: Polish text normalisation, espeak-ng (WASM) IPA,
 // English words in {braces} phonemized with the en-us voice, symbol ids. Must match the Python cleaners character for character.
 import { initialize, setVoice, getPhonemes } from "./espeak/src/espeak.mjs";

@@ -1983,6 +1983,13 @@
     var SEC_PER_WEIGHT = 0.075;   // ok. 13 głosek/s — tempo mowy do szacowania, kiedy padnie słowo
     var TR_ANCHOR_SEC = 2.5;      // tłumaczenie przychodzi z opóźnieniem — liczymy od zmiany napisu strony
     var lastSubs = { nat: '', tr: '' }, natChangedAt = -1, liveWins = [], liveSeen = new Set();
+    // [AGENT-EXP] 2026-12-09: wyciszenia z ekranu, które już były — kreski na pasku zostają do zmiany filmu
+    var liveMarks = [], liveMarksDur = 0;
+    function addLiveMark(w) {
+        if (durGate() && !sameFilm(liveMarksDur, videoDur())) liveMarks = [];   // inny film pod tym samym adresem
+        liveMarksDur = videoDur();
+        if (!liveMarks.some(function (x) { return w.start < x.end && w.end > x.start; })) liveMarks.push(w);   // po cofnięciu bez dubli
+    }
 
     // vr — prostokąt filmu: tłumaczenie bierzemy tylko z obszaru filmu (Immersive tłumaczy też resztę strony).
     // [AGENT-EXP] 2026-10-20: tekst elementu z <br> jako spacją — textContent sklejał linie napisów („możesz”+„wypierdalać”
@@ -2326,7 +2333,7 @@
             curVid = vid; vidSince = Date.now();
             if (IS_HBO) hboReset();   // [AGENT-EXP] 2026-11-06: nowy film/odcinek — szukamy napisów od nowa
             applyMute(false);
-            lastT = null; lastRate = null; lastSubs = { nat: '', tr: '' }; natChangedAt = -1; liveWins = []; liveSeen = new Set();
+            lastT = null; lastRate = null; lastSubs = { nat: '', tr: '' }; natChangedAt = -1; liveWins = []; liveMarks = []; liveSeen = new Set();
             useCuesFor(vid);
             // [AGENT-EXP] 2026-11-17: diagnostyka zmiany odcinka (Netflix autoplay) — od razu widać, czy nowy film ma plik
             try {
@@ -2369,12 +2376,12 @@
             if (inCoverage) want = windows.find(function (w) { return tq >= w.start && tq < w.end; });
             if (!want && opt.cenzorLive && (priorityLive || !useCues || !inCoverage)) {
                 want = liveWins.find(function (w) { return tq >= w.start && tq < w.end; });
+                if (want) addLiveMark(want);
             }
             if (liveWins.length) liveWins = liveWins.filter(function (w) { return w.end > t - 1; });
         }
         if (want && want !== lastDiagWin) { lastDiagWin = want; diagLog(want, t); }
         applyMute(!!want);
-        while (windows.length && windows[0].end + 5 < t) windows.shift();
     }
 
     // [AGENT-EXP] 2026-11-14: czy w tym miejscu filmu warto czytać napisy z ekranu (zapas po końcu pobranego pliku).
@@ -2585,6 +2592,7 @@
                 t: v ? Math.round(v.currentTime * 1000) : -1, paused: v ? v.paused : true, title: document.title, href: location.href };
         },
         status: function () {
+            var v = mainVideo();
             return { on: opt.cenzorOn, live: opt.cenzorLive, priority: opt.cenzorPriority, vid: curVid, cueMode: cueMode, cues: cues.length,
                 timingModelLoaded: !!(window.PMT_MUTE_TIMER && window.PMT_MUTE_TIMER.computeCueMuteWindows),
                 timingModelSource: (window.PMT_MUTE_TIMER && window.PMT_MUTE_TIMER.MODEL && window.PMT_MUTE_TIMER.MODEL.meta && window.PMT_MUTE_TIMER.MODEL.meta.source) || 'wbudowany (bez meta)',
@@ -2596,14 +2604,15 @@
                 postrollMs: opt.cenzorPostrollMs,
                 bufferMs: opt.cenzorBufferMs,
                 holdMs: opt.cenzorHoldMs,
-                windowRanges: windows.slice(0, 12).map(function (w) {
+                windowRanges: windows.filter(function (w) { return !v || w.end + 5 >= v.currentTime; }).slice(0, 12).map(function (w) {
                     return { start: Math.round(w.start * 100) / 100,
                         end: Math.round(w.end * 100) / 100,
                         durationMs: Math.round((w.end - w.start) * 1000) };
                 }),
                 mask: maskOn(),   // [AGENT-EXP] 2026-11-17: kreski w napisach na ekranie (tryb „dashes”)
                 // [AGENT-EXP] 2026-11-29: wszystkie okna ciszy [start, koniec] w s — czerwone znaczniki na pasku lektora
-                marks: windows.map(function (w) { return [Math.round(w.start * 10) / 10, Math.round(w.end * 10) / 10]; }),
+                // [AGENT-EXP] 2026-12-09: także minione (nie znikają) + wyciszenia z ekranu na stronach bez pliku napisów
+                marks: (opt.cenzorOn ? windows : []).concat(liveMarks).map(function (w) { return [Math.round(w.start * 10) / 10, Math.round(w.end * 10) / 10]; }),
                 windows: windows.length, track: lastTrackInfo, muting: muting,
                 coveredFrom: Math.round(covStart * 10) / 10,   // [AGENT-EXP] 2026-11-14: od kiedy plik pokrywa film (0 = od początku)
                 coveredUntil: Math.round(covEnd * 10) / 10,
@@ -2666,7 +2675,7 @@
             isPrimeVideoLocation: isPrimeVideoLocation,
             cuesOf: function (v) { return cuesByVid.get(String(v)) || []; },
             // [AGENT-EXP] 2026-11-14: czyszczenie stanu napisów między scenariuszami testu (nowy film bez przeładowania karty)
-            resetCues: function () { cuesByVid.clear(); extCues = null; cues = []; cueMode = false; windows = []; plannedFor = -1; covStart = 0; covEnd = 0; },
+            resetCues: function () { cuesByVid.clear(); extCues = null; cues = []; cueMode = false; windows = []; liveMarks = []; plannedFor = -1; covStart = 0; covEnd = 0; },
             status: function () { return window.lektorCenzor.status(); } }
     };
 

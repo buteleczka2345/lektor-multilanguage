@@ -6,9 +6,6 @@
     <title>Multilektor</title>
     <!-- [VOX] 2026-10-20: wygląd VoxNemesis (indygo, karty, zakładki). Style w popup.css.
          Wszystkie id i data-gk bez zmian — popup.js i glos/popup_glos.js szukają elementów tylko po nich. -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&display=swap" rel="stylesheet" crossorigin="anonymous">
     <link rel="stylesheet" href="popup.css">
     <!-- [AGENT-EXP] 2026-10-21: język interfejsu (PL / EN) — słownik + tłumacz; przed resztą skryptów -->
     <script src="../../assets/i18n_en.js"></script>
@@ -23,7 +20,7 @@
                 <div class="sub">Czyta napisy jako lektor</div>
             </div>
             <!-- OPTIONS-PAGE: ikona otwierająca stronę ustawień -->
-            <select class="ui-lang" data-ui-lang data-noi18n title="Język interfejsu / Interface language" aria-label="Język interfejsu / Interface language"><option value="auto">Auto</option><option value="pl">PL</option><option value="en">EN</option></select><!-- [AGENT-EXP] 2026-10-21 -->
+            <select class="ui-lang" data-ui-lang data-noi18n title="Język interfejsu / Interface language" aria-label="Język interfejsu / Interface language"><option value="pl">PL</option><option value="en">EN</option></select><!-- [AGENT-EXP] 2026-10-21 -->
             <!-- [AGENT-EXP] 2026-10-26: 🧩 edycja układu modułów popupu -->
             <button id="layoutEditBtn" class="icon-btn edit" type="button" title="Edytuj układ popupu (przestaw, schowaj, przenieś moduły)" aria-pressed="false">✏️</button>
             <button id="openOptionsBtn" class="icon-btn" type="button" title="Wszystkie ustawienia (strona HTML)">⚙️</button>
@@ -100,6 +97,7 @@
                 <option value="pocket">Pocket-TTS-PL — :9200</option>
                 <option value="omnivoice">OmniVoice — :9100 (GPU)</option>
                 <option value="kokoro">Kokoro — :9500 (GPU)</option>
+                <option value="phonon">Phonon PL — :9600 albo 🌐 w przeglądarce</option><!-- [AGENT-EXP] 2026-12-18 Phonon 🌐 -->
                 </optgroup>
             </select>
             <div id="srvRow" class="field" style="display:none;">
@@ -161,7 +159,7 @@
             <div class="card-head"><b>Prędkość lektora</b><span class="pill" id="speedVal">1.0x</span></div>
             <input type="range" id="speedRange" min="0.5" max="3.0" step="0.1" value="1.0">
             <!-- [AGENT-EXP] 2026-10-26: auto-nadrabianie (klucz autoCatchup, ten sam co w Ustawieniach) -->
-            <label class="check" title="Przyspiesza (najwyżej do 1,8×), gdy kwestia nie mieści się w czasie albo w kolejce czekają następne"><input type="checkbox" id="autoCatchupCheck" checked> Auto-nadrabianie (najwyżej 1,8×, gdy kwestia nie mieści się w czasie)</label>
+            <!-- [AGENT-EXP] 2026-12-05: limit z suwaka Najszybciej (Ustawienia → Tempo) --><label class="check" title="Przyspiesza (do limitu „Najszybciej” z Ustawień → Tempo), gdy kwestia nie mieści się w czasie albo w kolejce czekają następne"><input type="checkbox" id="autoCatchupCheck" checked> Auto-nadrabianie (do limitu z Ustawień, gdy kwestia nie mieści się w czasie)</label>
         </div>
 
         <div class="card" data-mod="ducking">

@@ -20,11 +20,23 @@ let forceCpu = false;
 // [AGENT-EXP] 2026-10-24: dwa warianty (matcha.worker.js): 'kombi' — na karcie tylko wokoder, więc 2 workery naraz nie
 // przeszkadzają sobie (test: 2 workery, RTF 0,23); 'cpu_fp32' — wszystko na procesorze. Pula zawsze 2 workery.
 let tryb = 'kombi';
-const poolSize = () => POOL_SIZE;
-function setTryb(t) {   // zmiana wariantu → nowe workery (worker wczytuje ort i pliki pod swój wariant)
+let wokoder = 'vocos';   // [AGENT-EXP] 2026-12-09: 'vocos' (gdy wgrany) | 'hifigan' — Ustawienia
+let poolMax = POOL_SIZE;   // [AGENT-EXP] 2026-12-18: wybór w Ustawieniach (matchaWorkery 1–4)
+const poolSize = () => poolMax;
+export function setPoolSize(n) {   // [AGENT-EXP] 2026-12-18
+    n = Math.max(1, Math.min(4, Math.round(Number(n)) || POOL_SIZE));
+    if (n === poolMax) return;
+    poolMax = n;
+    for (const s of pool.slice()) if (pool.length > poolMax && !s.running) killSlot(s);   // nadmiar wolnych od razu, zajęte po skończeniu kwestii
+    log('matcha-web', 'workery: ' + n);
+    pump();
+}
+function setTryb(t, w) {   // zmiana wariantu → nowe workery (worker wczytuje ort i pliki pod swój wariant)
     t = t === 'cpu_fp32' ? 'cpu_fp32' : 'kombi';
-    if (t === tryb) return;
+    w = w === 'hifigan' ? 'hifigan' : 'vocos';
+    if (t === tryb && w === wokoder) return;
     tryb = t;
+    wokoder = w;
     reset('zmiana wariantu');
 }
 let lastWarm = null;   // opcje ostatniego warmUp — do wczytania drugiego workera po przejściu na procesor
@@ -51,6 +63,8 @@ const FULL_VOICES = {
     male_voxcpm_3_pelny: 'https://huggingface.co/machinekind/Matcha-TTS-PL/resolve/main/onnx/male_voxcpm_3/',     // [AGENT-EXP] 2026-11-25: ~88 MB
     male_voxcpm_4_pelny: 'https://huggingface.co/machinekind/Matcha-TTS-PL/resolve/main/onnx/male_voxcpm_4/', // [AGENT-EXP] 2026-11-29: female_voxcpm_3 przemianowany w repo na male_voxcpm_4
 };
+// [AGENT-EXP] 2026-12-13: głosy z repo użytkownika (buteleczka23/glosy-lektorow) — tylko F32, zwykły koder
+const OWN_F32_VOICES = { michalmatcha2: 'https://huggingface.co/buteleczka23/glosy-lektorow/resolve/main/michalmatcha2/' }; // [AGENT-EXP] 2026-12-16: + michalmatcha2; 2026-12-18: bez michalmatcha (usunięty z HF)
 const ready = new Map();   // głos → true (komplet jest) | Promise (sprawdzanie / pobieranie w toku)
 function idb(mode, fn) {   // fn(store) → wynik po zakończeniu transakcji
     return new Promise((resolve, reject) => {
@@ -74,8 +88,9 @@ async function ensureModel(voice) {
     const has = (f) => keys.includes(key(f));
     if ([INT8_FILES, F32_FILES, DET_INT8_FILES, DET_F32_FILES, FULL_FILES, ['voices.json', 'matcha_pl_t2.onnx']].some((l) => l.every(has))) return;
     const v1 = V1_VOICES.includes(voice);   // [AGENT-EXP] 2026-11-25: _3 tylko w starym repo, ze zwykłym koderem
-    const full = FULL_VOICES[voice];        // [AGENT-EXP] 2026-11-25: _1 — jeden plik ~140 MB
-    const missing = (full ? FULL_FILES : v1 ? DET_INT8_FILES : INT8_FILES).filter((f) => !has(f));
+    const own = OWN_F32_VOICES[voice];      // [AGENT-EXP] 2026-12-13: własny głos F32
+    const full = FULL_VOICES[voice] || own; // [AGENT-EXP] 2026-11-25: _1 — jeden plik ~140 MB
+    const missing = (own ? DET_F32_FILES : full ? FULL_FILES : v1 ? DET_INT8_FILES : INT8_FILES).filter((f) => !has(f));
     for (let i = 0; i < missing.length; i++) {
         const f = missing[i];
         log('matcha-web-pobieranie', voice + '/' + f + ' (' + (i + 1) + '/' + missing.length + ') z HuggingFace…');
@@ -85,7 +100,7 @@ async function ensureModel(voice) {
         if (/\.onnx$/.test(f) && !(data.length > 1024 * 1024 && data[0] === 0x08)) throw new Error(f + ' nie wygląda na model ONNX');
         await idb('readwrite', (st) => st.put(data, key(f)));
     }
-    await idb('readwrite', (st) => st.put(Date.now(), key('_ok')));
+    await idb('readwrite', (st) => st.put(Date.now(), key(own ? '_ok32' : '_ok')));   // [AGENT-EXP] 2026-12-13: popup widzi F32
     log('matcha-web-pobieranie', 'głos ' + voice + ' pobrany (INT8) — następnym razem z pamięci, także bez internetu');
 }
 // true = można liczyć; false = sprawdzanie / pobieranie w toku (potem pump() sam ruszy kolejkę)
@@ -120,6 +135,7 @@ function makeSlot() {
         slot.running = null;
         if (d.type === 'result') job.resolve({ samples: d.samples, sampleRate: d.sampleRate, info: d.info, nr: slot.nr });
         else job.reject(new Error('Matcha w przeglądarce: ' + (d.message || 'błąd syntezy')));
+        if (pool.length > poolSize()) killSlot(slot);   // [AGENT-EXP] 2026-12-18: zmniejszona liczba workerów
         pump();
     };
     slot.worker.onerror = (e) => {
@@ -136,7 +152,7 @@ function makeSlot() {
 function goCpu() {
     if (forceCpu) return;
     forceCpu = true;
-    enqueue({ voice: (lastWarm && lastWarm.voice) || 'male_voxcpm_2', steps: 4, text: 'Dzień dobry.', nowy: true }, false).catch(() => {});
+    enqueue({ voice: (lastWarm && lastWarm.voice) || 'male_voxcpm_4', steps: 4, text: 'Dzień dobry.', nowy: true }, false).catch(() => {});
 }
 
 function killSlot(slot, err) {
@@ -165,7 +181,7 @@ function pump() {
             pump();
         }, WORKER_TIMEOUT_MS);
         slot.running = { id, job, timer };
-        slot.worker.postMessage({ type: 'synth', id, forceCpu, tryb, ...job.msg });
+        slot.worker.postMessage({ type: 'synth', id, forceCpu, tryb, wokoder, ...job.msg });
     }
 }
 
@@ -191,8 +207,8 @@ export function promote(ticket) {
 
 // opts: { voice: 'male_voxcpm_2' | 'female_voxcpm_2', steps: 2|4, temperature, lengthScale, style, pilne }
 export function synthesizeWav(text, opts = {}) {
-    setTryb(opts.tryb);   // [AGENT-EXP] 2026-10-24
-    const base = { voice: opts.voice || 'male_voxcpm_2', steps: opts.steps === 2 ? 2 : 4,
+    setTryb(opts.tryb, opts.wokoder);   // [AGENT-EXP] 2026-10-24
+    const base = { voice: opts.voice || 'male_voxcpm_4', steps: opts.steps === 2 ? 2 : 4,
         temperature: opts.temperature, lengthScale: opts.lengthScale, style: opts.style };
     const t0 = performance.now();
     const parts = poolSize() > 1 ? splitSentences(String(text || '')) : [String(text || '')];   // na karcie 1 worker — bez dzielenia
@@ -239,8 +255,8 @@ export function reset(reason = 'zresetowany') {
 // długa kwestia (dzielona na zdania) nie czekała 5–10 s na wczytanie drugiego.
 let warmKey = '';
 export function warmUp(opts = {}) {
-    setTryb(opts.tryb);   // [AGENT-EXP] 2026-10-24
-    const key = (opts.voice || 'male_voxcpm_2') + '|' + tryb;
+    setTryb(opts.tryb, opts.wokoder);   // [AGENT-EXP] 2026-10-24
+    const key = (opts.voice || 'male_voxcpm_4') + '|' + tryb;
     if (warmKey === key) return;
     warmKey = key;
     lastWarm = opts;

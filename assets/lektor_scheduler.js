@@ -61,7 +61,20 @@
     //   onPlay(c, i) → false = nie czytaj (blokada; kwestia zostaje oznaczona jako przeczytana), afterPlay(c, i),
     //   extra (pola dopisywane do każdej wiadomości, np. platform), send(msg).
     // Zwraca, ile zostało z budżetu nagrywania.
+    // [AGENT-EXP] 2026-12-18: dokument lektora wstał od nowa (Chrome go zamknął, restart) — jego pamięć nagrań jest pusta,
+    // a zbiory 'preloaded' skryptów dalej mówiły „już zlecone”, więc zapas stał na 0:00. Każdy zbiór czyścimy raz
+    // na sygnał, przy jego najbliższym przebiegu: zlecenia idą jeszcze raz (gotowe wracają z dysku).
+    var offGen = 0, offSeen = typeof WeakMap === 'function' ? new WeakMap() : null;
+    try {
+        chrome.runtime.onMessage.addListener(function (msg) {
+            if (msg && msg.action === 'LEKTOR_OFFSCREEN_NEW') offGen++;
+        });
+    } catch (e) {}
     function tick(cfg) {
+        if (offGen && offSeen && cfg.preloaded && offSeen.get(cfg.preloaded) !== offGen) {
+            offSeen.set(cfg.preloaded, offGen);
+            cfg.preloaded.clear();
+        }
         var list = cfg.list || [], now = cfg.nowMs, off = cfg.off || 0, look = Math.max(0, cfg.lookaheadMs || 0);
         var budget = cfg.budget || 0, pre = cfg.preroll || 0, rate = cfg.rate > 0 ? cfg.rate : 1;
         for (var i = 0; i < list.length; i++) {

@@ -20,6 +20,8 @@ const OMNIVOICE_WS_URL = 'ws://127.0.0.1:9100';
 // [AGENT-EXP] 2026-10-27: Kokoro-82M (folder tts maja\kokoro, URUCHOM_SERWER.bat, GPU) — polski pm_mateusz (fine-tune
 // Software Mansion) + oryginalne głosy Kokoro. Protokół jak Pocket: JSON {text, voice, speed, pilne} → WAV.
 const KOKORO_WS_URL = 'ws://127.0.0.1:9500';
+// [AGENT-EXP] 2026-12-18 Phonon: Phonon-40M-PL (folder tts maja\phonon, URUCHOM_SERWER.bat, CPU). Protokół jak Pocket: JSON {text, voice, speed} → WAV.
+const PHONON_WS_URL = 'ws://127.0.0.1:9600';
 // [AGENT-EXP] Audio8 ONNX INT8 udostępnia binarny WAV przez WebSocket na porcie 9300.
 const AUDIO8_WS_URL = 'ws://127.0.0.1:9300';
 const AUDIO8_TIMEOUT_MS = 15 * 60 * 1000;
@@ -32,29 +34,95 @@ let tts2Voice = '';
 let audio8Voice = 'default';
 let pocketVoice = 'ref';   // [AGENT-EXP] ID głosu z VOICES w serwer_pocket.py
 let omnivoiceVoice = 'male, young adult, moderate pitch';   // [AGENT-EXP] opis głosu z VOICES w serwer_omnivoice.py
+let phononVoice = 'default';   // [AGENT-EXP] 2026-12-18 Phonon: plik glosy\<id>.safetensors w serwer_phonon.py
 let kokoroVoice = 'pm_mateusz';   // [AGENT-EXP] 2026-10-27: ID głosu z silnik.VOICES (tts maja\kokoro)
-let matchaVoice = 'web:male_voxcpm_2:elegancki';   // [AGENT-EXP] 2026-10-17: ID głosu z VOICES w serwer_matcha.py (★ = nowe, naturalne); 2026-10-24: 'web:…' = w przeglądarce (matcha_web)
+let matchaVoice = 'web:male_voxcpm_4:elegancki';   // [AGENT-EXP] 2026-10-17: ID głosu z VOICES w serwer_matcha.py (★ = nowe, naturalne); 2026-10-24: 'web:…' = w przeglądarce (matcha_web)
 // [AGENT-EXP] 2026-10-24: Matcha-TTS-PL-Edge-v2 w przeglądarce (matcha_web/engine.js) — głosy 'web:<głos>[:elegancki]', bez serwera.
 let mwMod = null, mwModP = null;
+let matchaWorkery = 2;   // [AGENT-EXP] 2026-12-18: ile workerów Matchy 🌐 (Ustawienia) → engine.js setPoolSize
+let matchaWokoder = 'vocos';   // [AGENT-EXP] 2026-12-09: wokoder Matchy 🌐 'vocos' | 'hifigan' (Ustawienia)
 let matchaWebTryb = 'kombi';   // [AGENT-EXP] 2026-10-24: 'kombi' (wokoder na karcie) | 'cpu_fp32' (wszystko na procesorze) — popup
 function matchaWebEngine() {
     if (!mwModP) {
-        mwModP = import('../../matcha_web/engine.js').then((m) => { m.setLogger(offLogPush); mwMod = m; return m; });
+        mwModP = import('../../matcha_web/engine.js').then((m) => { m.setLogger(offLogPush); m.setPoolSize(matchaWorkery); mwMod = m; return m; });   // [AGENT-EXP] 2026-12-18: + setPoolSize
         mwModP.catch((e) => { mwModP = null; offLogPush('matcha-web-load-fail', errMsg(e)); });
     }
     return mwModP;
 }
 // [AGENT-EXP] 2026-11-25: nazwa głosu Matcha 🌐 = nazwa folderu w pamięci ('matcha/<głos>/…'); wcześniej tylko dwa głosy _2.
 function matchaWebVoiceId(v) {
-    v = String(v || '').replace(/^female_voxcpm_3/, 'male_voxcpm_4'); // [AGENT-EXP] 2026-11-29: female_voxcpm_3 przemianowany w repo na male_voxcpm_4 — stare ustawienie dalej gra
-    return /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : 'male_voxcpm_2';
+    v = String(v || '').replace(/^female_voxcpm_3/, 'male_voxcpm_4').replace(/^(male|female)_voxcpm_[12]$/, 'male_voxcpm_4');   // [AGENT-EXP] 2026-12-06: starsze _1/_2 usunięte → głos 4 // [AGENT-EXP] 2026-11-29: female_voxcpm_3 przemianowany w repo na male_voxcpm_4 — stare ustawienie dalej gra
+    return /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : 'male_voxcpm_4';
 }
 // Ustawienia jak głosy w serwer_matcha.py: zwykły temp 0.8 / długość 0.8, ':elegancki' 0.6 / 0.92 (speed 1 — tempo ustawia odtwarzacz).
 function matchaWebSynthesize(text, pilne, ticket) {   // [FIX 2026-11-02] ticket: znacznik zadania (awans przez promote)
     const parts = matchaVoice.split(':');
     const voice = matchaWebVoiceId(parts[1]);   // [AGENT-EXP] 2026-11-25: każdy głos z pamięci (np. _3, wczytane z folderu)
     const el = parts[2] === 'elegancki';
-    return matchaWebEngine().then((m) => m.synthesizeWav(text, { voice, steps: 4, temperature: el ? 0.6 : 0.8, lengthScale: el ? 0.92 : 0.8, pilne: !!pilne, tryb: matchaWebTryb, ticket: ticket || null }));
+    return matchaWebEngine().then((m) => m.synthesizeWav(text, { voice, steps: 4, temperature: el ? 0.6 : 0.8, lengthScale: el ? 0.92 : 0.8, pilne: !!pilne, tryb: matchaWebTryb, wokoder: matchaWokoder, ticket: ticket || null }));
+}
+// [AGENT-EXP] 2026-12-18 Phonon 🌐: Phonon-40M-PL w samym rozszerzeniu (phonon_web/ = paczka npm phonon-tts 0.9.0, WASM,
+// model i głosy w phonon_web/models/pl/). Głosy 'web:<plik>[:f32]' — bez serwera :9600. Jeden model naraz (q8 albo f32),
+// kwestie liczone po kolei w workerze paczki. Licencja wag CC BY-NC 4.0 — tylko niekomercyjnie, nie do Sklepu.
+const PHONON_WEB_VOICES = ['default', 'Karolina_K', 'Marta_K', 'Natalia_K', 'Pawel_M', 'Lukasz_M', 'Michal_M', 'Michal_1_M', 'Michal2'];
+const PHONON_WEB_BUILTIN = PHONON_WEB_VOICES.slice();   // [AGENT-EXP] 2026-12-18: głosy wbudowane (do klucza nagrań, patrz ttsPersistKey)
+let pwTtsP = null, pwQuant = '';
+let phononTemp = 0.9;   // 2026-12-18: Ustawienia „Ekspresja Phonon” (temperatura; ptts sam z siebie 0.3 = płasko)
+let phononWatki = 4;   // [AGENT-EXP] 2026-12-18: Ustawienia „Wątki Phonon 🌐” (phononWatki)
+// [AGENT-EXP] 2026-12-18: głos spoza listy (nowy plik w phonon_web/models/pl/voices) — offscreen nie widzi folderu
+// (brak getPackageDirectoryEntry), więc sprawdza, czy plik <nazwa>.safetensors jest; bez tego czytał głosem domyślnym.
+const pwVoiceUrl = (v) => chrome.runtime.getURL('phonon_web/models/pl/voices/' + encodeURIComponent(v) + '.safetensors');
+function phononWebSynthesize(text) {
+    const name = String(phononVoice).split(':')[1];
+    const check = !name || PHONON_WEB_VOICES.indexOf(name) >= 0 ? Promise.resolve()
+        : fetch(pwVoiceUrl(name), { method: 'HEAD' }).then((r) => { if (r.ok && PHONON_WEB_VOICES.indexOf(name) < 0) PHONON_WEB_VOICES.push(name); }, () => {});
+    return check.then(() => phononWebSynthesizeNow(text));
+}
+function phononWebSynthesizeNow(text) {
+    const parts = String(phononVoice).split(':');
+    const quant = parts[2] === 'f32' ? 'f32' : 'q8';
+    const voice = PHONON_WEB_VOICES.indexOf(parts[1]) >= 0 ? parts[1] : 'default';
+    if (!pwTtsP || pwQuant !== quant) {
+        if (pwTtsP) pwTtsP.then((t) => t.dispose(), () => {});   // drugi model nie zostaje w pamięci
+        pwQuant = quant;
+        const base = chrome.runtime.getURL('phonon_web/models/pl/');
+        const voices = {};
+        for (const v of PHONON_WEB_VOICES) voices[v] = pwVoiceUrl(v);   // [AGENT-EXP] 2026-12-18: ten sam adres co addVoice
+        // cache: false — Cache API nie przyjmuje adresów chrome-extension:// (pliki i tak są lokalne).
+        // Wątki: phononWatki z Ustawień, domyślnie 4 (test w Chrome: zdanie 3–4 s liczone w ~1,1 s; 1 wątek ~2 s, 6 wątków ~0,9 s). Gdy wątki pomocnicze
+        // nie wystartują (tak było we wbudowanej przeglądarce aplikacji — paczka wtedy czeka bez końca), po 20 s
+        // ładowanie od nowa na 1 wątku. shortcut: zawieszona próba zostaje w pamięci do zamknięcia offscreen.
+        const load = (m, threads) => m.PhononTTS.load({ lang: 'pl', quant, cache: false, threads,
+            model: { config: base + 'config.json', tokenizer: base + 'tokenizer.json',
+                weights: quant === 'f32' ? { f32: base + 'model.safetensors' } : { q8: base + 'model.q8.gguf' },
+                voices, defaultVoice: 'default' } });
+        const p = pwTtsP = import('../../phonon_web/index.js').then((m) => {
+            let timer;
+            if (phononWatki <= 1) return load(m, 1);
+            const multi = load(m, phononWatki);
+            const stuck = new Promise((res) => { timer = setTimeout(res, 20000, 'stuck'); });
+            return Promise.race([multi, stuck]).then((t) => {
+                clearTimeout(timer);
+                if (t !== 'stuck') return t;
+                offLogPush('phonon-web', 'wątki nie wystartowały w 20 s — ładuję na 1 wątku');
+                multi.then((late) => late.dispose(), () => {});
+                return load(m, 1);
+            });
+        });
+        p.then((t) => offLogPush('phonon-web', quant + ', ' + t.device + ', wątki ' + t.threads + ' (' + t.threadsReason + ')'),
+            (e) => { if (pwTtsP === p) pwTtsP = null; offLogPush('phonon-web-load-fail', errMsg(e)); });
+    }
+    // [AGENT-EXP] 2026-12-18: model wczytany wcześniej bez tego głosu — dołóż go (addVoice paczki phonon-tts)
+    return pwTtsP.then((t) => t.voices.indexOf(voice) >= 0 ? t : t.addVoice(voice, pwVoiceUrl(voice)).then(() => t))
+        .then((t) => t.synth(text, { voice, temperature: phononTemp }).then((pcm) => {
+            // [AGENT-EXP] 2026-12-18: Phonon wychodzi cicho (szczyt -6…-9 dB) — każda kwestia do szczytu -1 dB, najwyżej ×4.
+            // (Wersja z -11 dB RMS i ścinaniem była za głośna — użytkownik kazał wrócić do tej i tak zostawić.)
+            let pk = 0;
+            for (let i = 0; i < pcm.length; i++) { const a = Math.abs(pcm[i]); if (a > pk) pk = a; }
+            const g = pk > 0 ? Math.min(4, 0.89 / pk) : 1;
+            if (g > 1) for (let i = 0; i < pcm.length; i++) pcm[i] *= g;
+            return import('../../phonon_web/wav.js').then((w) => w.encodeWav(pcm, t.sampleRate));
+        }));
 }
 // [VOX] 2026-10-20: Supertonic — silnik przeniesiony z VoxNemesis (supertonic/engine.js). Liczy lokalnie,
 // na CPU (pula workerów) albo na karcie graficznej (WebGPU). Moduł ładowany dopiero przy pierwszym użyciu,
@@ -144,7 +212,7 @@ const matchaPreloadSockets = new Set();
 // [FIX 2026-11-02] JEDEN silnik serwerowy: połączenia każdego serwera w jednej tabeli — [czytane teraz, nagrywane do przodu]
 // (F5 dzieli zestaw z XTTS). Wcześniej osobne zmienne i osobne funkcje anulowania dla każdego z 7 serwerów.
 const REMOTE_SOCKETS = { xtts: [new Set(), new Set()], audio8: [new Set(), new Set()], pocket: [new Set(), new Set()],
-    omnivoice: [new Set(), new Set()], kokoro: [new Set(), new Set()], server: [new Set(), new Set()] };
+    omnivoice: [new Set(), new Set()], kokoro: [new Set(), new Set()], phonon: [new Set(), new Set()], server: [new Set(), new Set()] };
 function cancelRemotePreloads() {
     for (const set of [matchaPreloadSockets].concat(Object.keys(REMOTE_SOCKETS).map((k) => REMOTE_SOCKETS[k][1]))) {
         for (const socket of set) { try { socket.close(); } catch (e) {} }
@@ -185,7 +253,9 @@ let lectorBoost = 1;    // wzmocnienie >1 tylko dla ttsVolume >100% (max 4.0)
 // dzięki czemu zmiana w popupie działa natychmiast, nawet gdy lektor mówi.
 let lectorSpeed = 1;
 // OPTIONS-PAGE: opcje ze strony ustawień (tempo A/B/C, auto-nadrabianie, anty-trzask, TTL nagrań)
-let tempoMode = 'A';          // A: ×wideo, B: połowa przyspieszenia wideo, C: stałe tempo
+// [AGENT-EXP] 2026-12-05: granice tempa mowy z suwaków Ustawienia → Tempo (było 0,5× / 1,8× na sztywno)
+let tempoMin = 1, tempoMax = 1.5;
+let tempoMode = 'C';          // A: ×wideo, B: połowa przyspieszenia wideo, C: stałe tempo
 let autoCatchup = true;       // dociąganie tempa, gdy kwestia nie mieści się w oknie
 let readToEnd = false;        // [AGENT-EXP] 2026-10-22: „Czytaj zawsze do końca” — każda kwestia noSkip, pauza filmu dokańcza zdanie
 let lectorCompressor = false; // anty-trzask: kompresor na wyjściu
@@ -283,7 +353,7 @@ function resumeAudioCtx() {
 function applySettings(s) {
     if (!s || typeof s !== 'object') return;
     if (s.ttsEngine !== undefined) {
-        const nextEngine = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'server', 'supertonic', 'browser'].indexOf(s.ttsEngine) >= 0 ? s.ttsEngine : 'matcha';   // [AGENT-EXP] 2026-10-24
+        const nextEngine = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'server', 'supertonic', 'browser'].indexOf(s.ttsEngine) >= 0 ? s.ttsEngine : 'matcha';   // [AGENT-EXP] 2026-10-24
         if (nextEngine !== ttsEngine) {
             ttsEngine = nextEngine;
             cancelMatchaRequests();
@@ -338,6 +408,19 @@ function applySettings(s) {
             offLogPush('pocket-voice', nextVoice);
         }
     }
+    // [AGENT-EXP] 2026-12-18 Phonon: zmiana głosu czyści bufor poprzedniego głosu (jak Kokoro).
+    if (s.phononVoice !== undefined) {
+        const nextVoice = typeof s.phononVoice === 'string' && s.phononVoice.trim() ? s.phononVoice.trim() : 'default';
+        if (nextVoice !== phononVoice) {
+            phononVoice = nextVoice;
+            if (ttsEngine === 'phonon') {
+                cancelRemoteLive('phonon');
+                cancelRemotePreloads();
+                clearTtsPlayback();
+            }
+            offLogPush('phonon-voice', nextVoice);
+        }
+    }
     // [AGENT-EXP] 2026-10-27 Kokoro: zmiana głosu czyści bufor poprzedniego głosu.
     if (s.kokoroVoice !== undefined) {
         const nextVoice = typeof s.kokoroVoice === 'string' && s.kokoroVoice.trim()
@@ -355,7 +438,7 @@ function applySettings(s) {
     // [AGENT-EXP] 2026-10-17 Matcha-TTS-PL: zmiana głosu czyści bufor poprzedniego głosu.
     if (s.matchaVoice !== undefined) {
         const nextVoice = typeof s.matchaVoice === 'string' && s.matchaVoice.trim()
-            ? s.matchaVoice.trim() : 'web:male_voxcpm_2:elegancki';   // [AGENT-EXP] 2026-10-24: domyślnie w przeglądarce
+            ? s.matchaVoice.trim() : 'web:male_voxcpm_4:elegancki';   // [AGENT-EXP] 2026-10-24: domyślnie w przeglądarce
         if (nextVoice !== matchaVoice) {
             matchaVoice = nextVoice;
             if (ttsEngine === 'matcha') {
@@ -364,6 +447,43 @@ function applySettings(s) {
                 clearTtsPlayback();
             }
             offLogPush('matcha-voice', nextVoice);
+        }
+    }
+    if (s.phononTemp !== undefined) {   // 2026-12-18 Phonon: nowa ekspresja = bufor od nowa (jak zmiana głosu)
+        const t = Math.max(0.1, Math.min(1.2, Number(s.phononTemp) || 0.9));
+        if (t !== phononTemp) {
+            phononTemp = t;
+            if (ttsEngine === 'phonon') {
+                cancelRemoteLive('phonon');
+                cancelRemotePreloads();
+                clearTtsPlayback();
+            }
+            offLogPush('phonon-temp', String(t));
+        }
+    }
+    if (s.phononWatki !== undefined) {   // [AGENT-EXP] 2026-12-18 Phonon 🌐: nowa liczba wątków = model od nowa przy następnej kwestii; nagrania zostają
+        const n = Math.max(1, Math.min(8, Number(s.phononWatki) || 4));
+        if (n !== phononWatki) {
+            phononWatki = n;
+            if (pwTtsP) { const old = pwTtsP; pwTtsP = null; old.then((t) => t.dispose(), () => {}); }   // kwestia liczona w tej chwili przepada (liczy się od nowa)
+            offLogPush('phonon-watki', String(n));
+        }
+    }
+    if (s.matchaWorkery !== undefined) {   // [AGENT-EXP] 2026-12-18: liczba workerów — nagrania zostają
+        const n = Math.max(1, Math.min(4, Number(s.matchaWorkery) || 2));
+        if (n !== matchaWorkery) { matchaWorkery = n; if (mwMod) mwMod.setPoolSize(n); offLogPush('matcha-workery', String(n)); }
+    }
+    // [AGENT-EXP] 2026-12-09: zmiana wokodera Matchy 🌐 czyści nagrania zrobione poprzednim (jak zmiana głosu).
+    if (s.matchaWokoder !== undefined) {
+        const next = s.matchaWokoder === 'hifigan' ? 'hifigan' : 'vocos';
+        if (next !== matchaWokoder) {
+            matchaWokoder = next;
+            if (ttsEngine === 'matcha') {
+                cancelMatchaRequests();
+                cancelRemotePreloads();
+                clearTtsPlayback();
+            }
+            offLogPush('matcha-wokoder', next);
         }
     }
     // [AGENT-EXP] OmniVoice: zmiana głosu czyści bufor poprzedniego głosu ('' = losowy głos modelu).
@@ -438,7 +558,7 @@ function applySettings(s) {
         applyLectorVolume();
     }
 
-    if (s.piperSpeed !== undefined) lectorSpeed = clampSpeed(s.piperSpeed);
+    if (s.piperSpeed !== undefined) lectorSpeed = Math.min(3, Math.max(0.5, Number(s.piperSpeed) || 1));   // [AGENT-EXP] 2026-12-05 surowa wartość; granice suwaków dopiero w playNext
     // [FIX 2026-11-02] słownik wymowy: nowe reguły → nagrania w pamięci ze starą wymową wypadają (poza tym, co gra)
     if (s.pronDict !== undefined) {
         pronRules = pronParse(s.pronDict);
@@ -452,7 +572,13 @@ function applySettings(s) {
     }
     if (s.shortenLong !== undefined) shortenLong = !!s.shortenLong;   // [FIX 2026-11-02] ✂
     // OPTIONS-PAGE
-    if (s.tempoMode !== undefined) tempoMode = ['A', 'B', 'C'].indexOf(s.tempoMode) >= 0 ? s.tempoMode : 'A';
+    if (s.tempoMode !== undefined) tempoMode = ['A', 'B', 'C'].indexOf(s.tempoMode) >= 0 ? s.tempoMode : 'C';   // [AGENT-EXP] 2026-12-05 domyślnie C
+    if (s.tempoMin !== undefined || s.tempoMax !== undefined) {   // [AGENT-EXP] 2026-12-05
+        const lim = (v, d) => { v = Number(v); return Number.isFinite(v) && v > 0 ? Math.min(3, Math.max(0.5, v)) : d; };
+        if (s.tempoMin !== undefined) tempoMin = lim(s.tempoMin, 1);
+        if (s.tempoMax !== undefined) tempoMax = lim(s.tempoMax, 1.5);
+        if (tempoMin > tempoMax) tempoMin = tempoMax;
+    }
     if (s.autoCatchup !== undefined) autoCatchup = !!s.autoCatchup;
     if (s.readToEnd !== undefined) readToEnd = !!s.readToEnd;   // [AGENT-EXP] 2026-10-22
     if (s.compressor !== undefined) {
@@ -607,10 +733,13 @@ const REMOTE = {
             if (typeof c === 'number' && c >= 0) b.czas_ms = Math.round(c); return b; } },
     kokoro: { url: () => KOKORO_WS_URL, name: 'Kokoro', label: 'Kokoro', set: 'kokoro', split: true, live: 120000, pre: REMOTE_PRELOAD_TIMEOUT_MS,
         body: (t) => ({ text: t, voice: kokoroVoice || 'pm_mateusz', speed: 1 }) },
+    phonon: { url: () => PHONON_WS_URL, name: 'Phonon PL', label: 'Phonon-40M-PL', set: 'phonon', split: true, live: 120000, pre: REMOTE_PRELOAD_TIMEOUT_MS,   // [AGENT-EXP] 2026-12-18 Phonon
+        body: (t) => ({ text: t, voice: phononVoice || 'default', speed: 1, temperature: phononTemp }) },
     server: { url: () => serverUrl, name: 'Serwer lokalny', label: 'Serwer lokalny', set: 'server', split: true, live: 120000, pre: REMOTE_PRELOAD_TIMEOUT_MS,
         body: (t) => ({ text: t, voice: serverVoice || '', speed: 1 }) }
 };
 function remoteSynth(eng, text, pilne, msg) {
+    if (eng === 'phonon' && /^web:/.test(phononVoice)) return phononWebSynthesize(text);   // [AGENT-EXP] 2026-12-18 Phonon 🌐
     const c = REMOTE[eng], sets = REMOTE_SOCKETS[c.set];
     return synthesizeRemoteWav(c.url(), pilne ? sets[0] : sets[1], Object.assign(c.body(text, msg), { pilne: !!pilne }), c.name, pilne ? c.live : c.pre);
 }
@@ -695,15 +824,18 @@ function ttsDisk() {
 }
 // [FIX 2026-11-21] plain = true → klucz bez znacznika skrócenia (kwestia, której AI ostatecznie nie skróciło)
 function ttsPersistKey(msg, plain) {
-    const eng =['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'server', 'supertonic', 'browser'].indexOf(msg.ttsEngine) >= 0 ? msg.ttsEngine : ttsEngine;
+    const eng =['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'server', 'supertonic', 'browser'].indexOf(msg.ttsEngine) >= 0 ? msg.ttsEngine : ttsEngine;
     const voice = eng === 'supertonic' ? ((msg.supertonicVoice || supertonicVoice) + '@' + (msg.supertonicSteps || supertonicSteps))   // [VOX]
         : (eng === 'xtts' || eng === 'f5') ? (msg.tts2Voice !== undefined ? msg.tts2Voice : tts2Voice)
         : eng === 'audio8' ? (msg.audio8Voice || audio8Voice)
         : eng === 'pocket' ? (msg.pocketVoice || pocketVoice)
         : eng === 'omnivoice' ? (msg.omnivoiceVoice !== undefined ? msg.omnivoiceVoice : omnivoiceVoice)
         : eng === 'kokoro' ? (msg.kokoroVoice || kokoroVoice)   // [AGENT-EXP] 2026-10-27
+        : eng === 'phonon' ? ((v) => v + (/^web:/.test(v) ? '@glosno' : '') + (/^web:/.test(v) && PHONON_WEB_BUILTIN.indexOf(v.split(':')[1]) < 0 ? '@plik' : '') + '@t' + (msg.phononTemp !== undefined ? Number(msg.phononTemp) || 0.9 : phononTemp))(String(msg.phononVoice || phononVoice))   // [AGENT-EXP] 2026-12-18 Phonon; '@plik': głos z folderu voices — stare nagrania tego klucza były błędnie głosem domyślnym; '@glosno': nagrania po pogłośnieniu (2026-12-18)
         : eng === 'server' ? ((msg.serverUrl || serverUrl) + '|' + (msg.serverVoice !== undefined ? msg.serverVoice : serverVoice))   // [FIX 2026-11-02]
-        : eng === 'matcha' ? ((msg.matchaVoice || matchaVoice) + (/^web:/.test(msg.matchaVoice || matchaVoice) && (msg.matchaWebTryb || matchaWebTryb) === 'cpu_fp32' ? '@fp32' : ''))   // [AGENT-EXP] 2026-10-17: osobne nagrania dla każdego głosu; 2026-10-24: i dla wariantu fp32
+        : eng === 'matcha' ? ((msg.matchaVoice || matchaVoice) + (/^web:/.test(msg.matchaVoice || matchaVoice) && (msg.matchaWebTryb || matchaWebTryb) === 'cpu_fp32' ? '@fp32' : '')
+            + (/^web:/.test(msg.matchaVoice || matchaVoice) && (msg.matchaWokoder || matchaWokoder) !== 'hifigan' ? '@vocos' : ''))   // [AGENT-EXP] 2026-12-09: osobne nagrania dla Vocosa
+          // [AGENT-EXP] 2026-10-17: osobne nagrania dla każdego głosu; 2026-10-24: i dla wariantu fp32
         // [FIX 2026-11-02] Sherpa: klucz z ID własnego głosu (wcześniej zawsze ten sam voiceId — po zmianie głosu dysk
         // oddawał kwestie starym głosem) i znacznikiem tempa 1× (stare nagrania mogły mieć tempo z syntezy).
         : eng === 'sherpa' ? ((customVoice && customVoice.enabled ? 'cv:' + String(customVoice.id || customVoice.name || 'custom') : (msg.voiceId || voiceId)) + '@1x') : '';
@@ -1024,9 +1156,7 @@ const MAX_CACHE = 5000; // [AGENT-EXP] 2026-10-17: było 3000 (wcześniej 120, 5
 const MAX_CACHE_BYTES = (() => { const gb = Number(navigator.deviceMemory) || 4; return (gb >= 8 ? 600 : gb >= 4 ? 300 : 150) * 1048576; })();
 const audioCacheBytes = new Map();   // klucz nagrania → bajty
 let audioCacheTotal = 0;
-// [FIX 2026-11-02] auto-nadrabianie najwyżej 1,8× (było 2,5× — polska mowa robiła się niezrozumiała); wyższa prędkość
-// ustawiona w popupie zostaje (to wybór użytkownika).
-const MAX_CATCHUP_RATE = 1.8;
+// [AGENT-EXP] 2026-12-05: limit nadrabiania = tempoMax (suwak „Najszybciej”, domyślnie 1,5×; był MAX_CATCHUP_RATE)
 const playingUrls = new Set(); // URL-e aktualnie grane/w kolejce — eviction ich nie rusza
 // [FIX 2026-11-02] Liczniki dla paska 📊: pominięte kwestie (spóźnione / nadmiar w kolejce) i opóźnienie lektora
 // (od przyjścia kwestii do początku jej dźwięku) — osobno dla każdej karty. Wcześniej pomijanie było ciche.
@@ -1064,7 +1194,7 @@ function cacheSizeReset() { audioCacheBytes.clear(); audioCacheTotal = 0; }
 function clampSpeed(s) {
     s = Number(s);
     if (!Number.isFinite(s) || s <= 0) return 1;
-    return Math.min(3, Math.max(0.5, s)); // STAŁA prędkość — tylko wartość z popupu
+    return Math.min(tempoMax, Math.max(tempoMin, s)); // [AGENT-EXP] 2026-12-05 granice z suwaków (było 0,5–3)
 }
 
 function finishCurrent() {
@@ -1126,7 +1256,7 @@ function playNext(item) {
         // [FIX 2026-11-02] Nadrabianie: (1) od ZALEGŁOŚCI — gdy w kolejce czekają kolejne kwestie, ta gra odrobinę szybciej
         // (+8% za każdą, najwyżej 5); (2) od TERMINU kwestii — liczy się czas, który naprawdę został do końca jej okna
         // (synteza i czekanie w kolejce już go zjadły), a nie całe okno jak dawniej. Najwyżej 1,8×.
-        const cap = Math.max(baseRate, MAX_CATCHUP_RATE);
+        const cap = tempoMax;   // [AGENT-EXP] 2026-12-05 baseRate i tak ≤ tempoMax
         const waiting = new Set(playQueue.filter((q) => q.group !== item.group).map((q) => q.group)).size;
         const boost = waiting > 0 ? Math.min(cap, baseRate * (1 + 0.08 * Math.min(5, waiting))) : baseRate;
         player.playbackRate = boost;
@@ -1600,8 +1730,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 // z aktualnym miejscem filmu tej karty (nowMs ze skryptu strony) i aktualnym suwakiem.
 const AHEAD_MIN_MS = 8000;   // suwak 0 = „na bieżąco”: najwyżej kilka sekund (jak full_subs_ondemand)
 const AHEAD_PAST_MS = 1000;  // kwestia skończyła się dawniej niż 1 s temu — nie liczymy
-const AHEAD_ENGINE_KEYS = ['ttsEngine', 'voiceId', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'matchaVoice', 'serverUrl', 'serverVoice',
-    'matchaWebTryb', 'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice'];
+const AHEAD_ENGINE_KEYS = ['ttsEngine', 'voiceId', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'phononVoice', 'matchaVoice', 'serverUrl', 'serverVoice',
+    'matchaWebTryb', 'matchaWokoder', 'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice'];
 const aheadGate = { limitMs: 3 * 60000, tabs: new Map(), pending: new Map(), running: new Set(), max: 4, fields: {} };
 let aheadJob = null;   // obietnica syntezy ustawiana przez gałąź TTS_PRELOAD (koniec = wolne miejsce w bramce)
 // [FIX 2026-11-02] trwające nagrywanie do przodu: id kwestii → { promise, ticket }. TTS_PLAY tej samej kwestii (silniki
@@ -1715,8 +1845,13 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
         if (msg.pocketVoice !== undefined) applySettings({ pocketVoice: msg.pocketVoice });
         if (msg.omnivoiceVoice !== undefined) applySettings({ omnivoiceVoice: msg.omnivoiceVoice });
         if (msg.kokoroVoice !== undefined) applySettings({ kokoroVoice: msg.kokoroVoice });   // [AGENT-EXP] 2026-10-27
+        if (msg.phononVoice !== undefined) applySettings({ phononVoice: msg.phononVoice });   // [AGENT-EXP] 2026-12-18 Phonon
         if (msg.serverUrl !== undefined || msg.serverVoice !== undefined) applySettings({ serverUrl: msg.serverUrl, serverVoice: msg.serverVoice });   // [FIX 2026-11-02]
         if (msg.matchaVoice !== undefined) applySettings({ matchaVoice: msg.matchaVoice });
+        if (msg.matchaWokoder !== undefined) applySettings({ matchaWokoder: msg.matchaWokoder });   // [AGENT-EXP] 2026-12-09
+        if (msg.matchaWorkery !== undefined) applySettings({ matchaWorkery: msg.matchaWorkery });   // [AGENT-EXP] 2026-12-18
+        if (msg.phononWatki !== undefined) applySettings({ phononWatki: msg.phononWatki });
+        if (msg.phononTemp !== undefined) applySettings({ phononTemp: msg.phononTemp });   // 2026-12-18 Phonon: ekspresja   // [AGENT-EXP] 2026-12-18 Phonon 🌐
         if (msg.matchaWebTryb === 'kombi' || msg.matchaWebTryb === 'cpu_fp32') matchaWebTryb = msg.matchaWebTryb;   // [AGENT-EXP] 2026-10-24
         applySupertonicMsg(msg);   // [VOX]
         // [VOX] Supertonic: pobiera model (pierwszy raz) i startuje pierwszy silnik — bez Sherpy.
@@ -1731,7 +1866,7 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
             return true;
         }
         if (ttsEngine === 'matcha') {
-            if (/^web:/.test(matchaVoice)) matchaWebEngine().then((m) => m.warmUp({ voice: matchaWebVoiceId(matchaVoice.split(':')[1]), tryb: matchaWebTryb })).catch(() => {});   // [AGENT-EXP] 2026-10-24: model wczytany zawczasu
+            if (/^web:/.test(matchaVoice)) matchaWebEngine().then((m) => m.warmUp({ voice: matchaWebVoiceId(matchaVoice.split(':')[1]), tryb: matchaWebTryb, wokoder: matchaWokoder })).catch(() => {});   // [AGENT-EXP] 2026-10-24: model wczytany zawczasu
             sendResponse({ status: 'initialized', engine: 'matcha' });
             return true;
         }
@@ -1776,8 +1911,13 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
         if (msg.pocketVoice !== undefined) applySettings({ pocketVoice: msg.pocketVoice });
         if (msg.omnivoiceVoice !== undefined) applySettings({ omnivoiceVoice: msg.omnivoiceVoice });
         if (msg.kokoroVoice !== undefined) applySettings({ kokoroVoice: msg.kokoroVoice });   // [AGENT-EXP] 2026-10-27
+        if (msg.phononVoice !== undefined) applySettings({ phononVoice: msg.phononVoice });   // [AGENT-EXP] 2026-12-18 Phonon
         if (msg.serverUrl !== undefined || msg.serverVoice !== undefined) applySettings({ serverUrl: msg.serverUrl, serverVoice: msg.serverVoice });   // [FIX 2026-11-02]
         if (msg.matchaVoice !== undefined) applySettings({ matchaVoice: msg.matchaVoice });
+        if (msg.matchaWokoder !== undefined) applySettings({ matchaWokoder: msg.matchaWokoder });   // [AGENT-EXP] 2026-12-09
+        if (msg.matchaWorkery !== undefined) applySettings({ matchaWorkery: msg.matchaWorkery });   // [AGENT-EXP] 2026-12-18
+        if (msg.phononWatki !== undefined) applySettings({ phononWatki: msg.phononWatki });
+        if (msg.phononTemp !== undefined) applySettings({ phononTemp: msg.phononTemp });   // 2026-12-18 Phonon: ekspresja   // [AGENT-EXP] 2026-12-18 Phonon 🌐
         if (msg.matchaWebTryb === 'kombi' || msg.matchaWebTryb === 'cpu_fp32') matchaWebTryb = msg.matchaWebTryb;   // [AGENT-EXP] 2026-10-24
         applySupertonicMsg(msg);   // [VOX]
         if (msg.browserVoice !== undefined) applySettings({ browserVoice: msg.browserVoice });   // [AGENT-EXP] 🗣
@@ -1908,8 +2048,13 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
         if (msg.pocketVoice !== undefined) applySettings({ pocketVoice: msg.pocketVoice });
         if (msg.omnivoiceVoice !== undefined) applySettings({ omnivoiceVoice: msg.omnivoiceVoice });
         if (msg.kokoroVoice !== undefined) applySettings({ kokoroVoice: msg.kokoroVoice });   // [AGENT-EXP] 2026-10-27
+        if (msg.phononVoice !== undefined) applySettings({ phononVoice: msg.phononVoice });   // [AGENT-EXP] 2026-12-18 Phonon
         if (msg.serverUrl !== undefined || msg.serverVoice !== undefined) applySettings({ serverUrl: msg.serverUrl, serverVoice: msg.serverVoice });   // [FIX 2026-11-02]
         if (msg.matchaVoice !== undefined) applySettings({ matchaVoice: msg.matchaVoice });
+        if (msg.matchaWokoder !== undefined) applySettings({ matchaWokoder: msg.matchaWokoder });   // [AGENT-EXP] 2026-12-09
+        if (msg.matchaWorkery !== undefined) applySettings({ matchaWorkery: msg.matchaWorkery });   // [AGENT-EXP] 2026-12-18
+        if (msg.phononWatki !== undefined) applySettings({ phononWatki: msg.phononWatki });
+        if (msg.phononTemp !== undefined) applySettings({ phononTemp: msg.phononTemp });   // 2026-12-18 Phonon: ekspresja   // [AGENT-EXP] 2026-12-18 Phonon 🌐
         if (msg.matchaWebTryb === 'kombi' || msg.matchaWebTryb === 'cpu_fp32') matchaWebTryb = msg.matchaWebTryb;   // [AGENT-EXP] 2026-10-24
         applySupertonicMsg(msg);   // [VOX]
         if (msg.browserVoice !== undefined) applySettings({ browserVoice: msg.browserVoice });   // [AGENT-EXP] 🗣
@@ -1926,7 +2071,7 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
                 // [FIX 2026-11-21] jak w playNext: liczy się czas, który ZOSTAŁ do końca okna (synteza/kolejka go zjadły)
                 const left = Math.max(300, slotMs - (Date.now() - (Number(msg.__at) || Date.now())) + 300);
                 const need = (btext.length / 14 * 1000) / left;
-                if (need > rate) rate = Math.min(Math.max(rate, MAX_CATCHUP_RATE), need);   // [FIX 2026-11-02] było 2,5×
+                if (need > rate) rate = Math.min(tempoMax, need);   // [AGENT-EXP] 2026-12-05 limit z suwaka (było 1,8×)
             }
             { const tb = aheadTab(msg.id); if (tb !== 'x') { try { chrome.runtime.sendMessage({ action: 'TTS_SPEAK', tab: tb }).catch(() => {}); } catch (e) {} } }   // [FIX 2026-11-02] 🔉
             browserTtsGet().speak(btext, {
