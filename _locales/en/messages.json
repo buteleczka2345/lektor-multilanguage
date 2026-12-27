@@ -3,7 +3,7 @@
     "message": "Multilektor"
   },
   "extDesc": {
-    "message": "Polish voice-over for videos: reads subtitles aloud on YouTube, Netflix and more, translates them and lowers the video's sound."
+    "message": "Voice-over for videos in your language: reads subtitles aloud on YouTube, Netflix and more, translates them, lowers video sound."
   },
   "actionTitle": {
     "message": "Multilektor — settings"
@@ -13,5 +13,8 @@
   },
   "cmdKarta": {
     "message": "Video in tab → subtitles: start / stop"
+  },
+  "cmdCzytaj": {
+    "message": "Read the selected text: start / stop"
   }
 }

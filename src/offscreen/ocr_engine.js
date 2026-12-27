@@ -44,7 +44,7 @@
                 workerBlobURL: false, gzip: true, logger: () => {}
             };
             const w = await T.createWorker(list, 1, opts);
-            try { await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' }); } catch (e) { /* ignoruj */ }
+            try { await w.setParameters({ tessedit_pageseg_mode: '7', preserve_interword_spaces: '1' }); } catch (e) { /* ignoruj */ }
             worker = w; workerLangs = langs;
             return w;
         })();
@@ -52,27 +52,19 @@
         try { return await p; } finally { if (initP && initP.p === p) initP = null; }
     }
 
+    // [AGENT-EXP] 2026-12-27: Tesseract czyta tylko pisma, których PP-OCR nie zna; dostaje pojedyncze linijki (ppocr_core.js litery)
+    window.__lektorTess = async (linijki, langs) => {
+        const w = await getWorker(langs), out = [];
+        for (const c of linijki) {
+            lastUse = Date.now();
+            const d = (await w.recognize(c)).data;
+            out.push({ text: String(d.text || '').replace(/\s+/g, ' ').trim(), conf: d.confidence || 0 });
+        }
+        return out;
+    };
+
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (!msg || msg.target !== 'offscreen') return;
-        if (msg.action === 'OCR_TOOL_RECOGNIZE' && msg.engine !== 'ppocr') {   // PP-OCR: ppocr_engine.js
-            (async () => {
-                try {
-                    lastUse = Date.now();
-                    const langs = String(msg.langs || 'eng');
-                    const w = await getWorker(langs);
-                    const r = await w.recognize(msg.image, {}, { text: true, blocks: true });
-                    lastUse = Date.now();
-                    const d = (r && r.data) || {};
-                    const lines = [];
-                    (d.blocks || []).forEach((b) => (b.paragraphs || []).forEach((p) => (p.lines || []).forEach((l) => lines.push({ text: l.text, conf: l.confidence }))));
-                    if (!lines.length && d.text) String(d.text).split('\n').forEach((t) => lines.push({ text: t, conf: d.confidence }));
-                    sendResponse({ ok: true, lines, langs });
-                } catch (e) {
-                    sendResponse({ ok: false, error: String((e && e.message) || e) });
-                }
-            })();
-            return true;
-        }
         if (msg.action === 'OCR_TOOL_STOP') {
             dropWorker().then(() => sendResponse({ ok: true }));
             return true;

@@ -7,7 +7,7 @@
     if (window.__lektorCenzorBridge) return;
     window.__lektorCenzorBridge = true;
 
-    var KEYS = ['cenzorOn', 'cenzorLive', 'cenzorPriority', 'cenzorBufferMs', 'cenzorHoldMs', 'cenzorLenMode', 'cenzorTextRate', 'cenzorTextAuto',   // [AGENT-EXP] 2026-10-20: tempo tekstu
+    var KEYS = ['lektorLang', 'cenzorOn', 'cenzorLive', 'cenzorPriority', 'cenzorBufferMs', 'cenzorHoldMs', 'cenzorLenMode', 'cenzorTextRate', 'cenzorTextAuto',   // [AGENT-EXP] 2026-10-20: tempo tekstu
         'cenzorTimingMode', 'cenzorPrerollMs', 'cenzorPostrollMs',
         'cenzorAsrTag', 'censorCustomWords', 'cenzorNfPl', 'cenzorYtPl', 'customSources', 'customSourcesOn', 'primeSubtitleSource',   // [FIX 2026-11-02] jedna lista słów (wspólna z lektorem)   // [AGENT-EXP] 2026-11-14: źródło napisów (Immersive / wbudowane)
         'censorEnabled', 'censorMode',
@@ -19,6 +19,7 @@
     // dostawał undefined → false, więc cenzor dźwięku filmu był domyślnie WYŁĄCZONY, mimo że w „opt”
     // w cenzor_main.js stały wartości true.
     var DEF = {
+        lektorLang: 'pl',   // [AGENT-EXP] 2026-12-26: cenzor słucha napisów i słów w języku lektora
         cenzorOn: true,
         cenzorLive: true,
         cenzorPriority: 'file',

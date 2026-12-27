@@ -4030,20 +4030,6 @@
     "Sample Exists": false,
     "url": "https://huggingface.co/willwade/mms-tts-multilingual-models-onnx/resolve/main/mmg"
   },
-  "mms_amh": {
-    "id": "mms_amh",
-    "language": [
-      {
-        "Iso Code": "amh",
-        "Language Name": "Amharic",
-        "Country": "Ethiopia"
-      }
-    ],
-    "Region": "Africa",
-    "ONNX Exists": false,
-    "Sample Exists": false,
-    "url": "Not available"
-  },
   "mms_ami": {
     "id": "mms_ami",
     "language": [
@@ -7852,20 +7838,6 @@
     "Sample Exists": false,
     "url": "https://huggingface.co/willwade/mms-tts-multilingual-models-onnx/resolve/main/gvl"
   },
-  "mms_guk": {
-    "id": "mms_guk",
-    "language": [
-      {
-        "Iso Code": "guk",
-        "Language Name": "Gumuz",
-        "Country": "Ethiopia"
-      }
-    ],
-    "Region": "Africa",
-    "ONNX Exists": false,
-    "Sample Exists": false,
-    "url": "Not available"
-  },
   "mms_rub": {
     "id": "mms_rub",
     "language": [
@@ -10119,20 +10091,6 @@
     "ONNX Exists": true,
     "Sample Exists": false,
     "url": "https://huggingface.co/willwade/mms-tts-multilingual-models-onnx/resolve/main/kqy"
-  },
-  "mms_kor": {
-    "id": "mms_kor",
-    "language": [
-      {
-        "Iso Code": "kor",
-        "Language Name": "Korean",
-        "Country": "South Korea"
-      }
-    ],
-    "Region": "Asia",
-    "ONNX Exists": false,
-    "Sample Exists": false,
-    "url": "Not available"
   },
   "mms_coe": {
     "id": "mms_coe",
@@ -16000,20 +15958,6 @@
     "Sample Exists": false,
     "url": "https://huggingface.co/willwade/mms-tts-multilingual-models-onnx/resolve/main/apb"
   },
-  "mms_sgw": {
-    "id": "mms_sgw",
-    "language": [
-      {
-        "Iso Code": "sgw",
-        "Language Name": "Sebat Bet Gurage",
-        "Country": "Ethiopia"
-      }
-    ],
-    "Region": "Africa",
-    "ONNX Exists": false,
-    "Sample Exists": false,
-    "url": "Not available"
-  },
   "mms_tvw": {
     "id": "mms_tvw",
     "language": [
@@ -17455,20 +17399,6 @@
     "ONNX Exists": true,
     "Sample Exists": false,
     "url": "https://huggingface.co/willwade/mms-tts-multilingual-models-onnx/resolve/main/tca"
-  },
-  "mms_tir": {
-    "id": "mms_tir",
-    "language": [
-      {
-        "Iso Code": "tir",
-        "Language Name": "Tigrigna",
-        "Country": "Eritrea"
-      }
-    ],
-    "Region": "Africa",
-    "ONNX Exists": false,
-    "Sample Exists": false,
-    "url": "Not available"
   },
   "mms_txq": {
     "id": "mms_txq",
@@ -20494,5 +20424,936 @@
     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-sv_SE-lisa-medium.tar.bz2",
     "compression": true,
     "filesize_mb": 64.1
+  },
+  "piper-af_ZA-google-medium": {
+    "id": "piper-af_ZA-google-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "google",
+    "language": [
+      {
+        "lang_code": "af",
+        "language_name": "Afrikaans",
+        "country": "ZA"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 9,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/af/af_ZA/google/medium/af_ZA-google-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.77
+  },
+  "piper-ar_JO-clartts-medium": {
+    "id": "piper-ar_JO-clartts-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "clartts",
+    "language": [
+      {
+        "lang_code": "ar",
+        "language_name": "Arabic",
+        "country": "JO"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-bg_BG-dimitar-medium": {
+    "id": "piper-bg_BG-dimitar-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "dimitar",
+    "language": [
+      {
+        "lang_code": "bg",
+        "language_name": "Bulgarian",
+        "country": "BG"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/bg/bg_BG/dimitar/medium/bg_BG-dimitar-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-bn_BD-google-medium": {
+    "id": "piper-bn_BD-google-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "google",
+    "language": [
+      {
+        "lang_code": "bn",
+        "language_name": "Bengali",
+        "country": "BD"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 16,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/bn/bn_BD/google/medium/bn_BD-google-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.78
+  },
+  "piper-cs_CZ-kasandra-medium": {
+    "id": "piper-cs_CZ-kasandra-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "kasandra",
+    "language": [
+      {
+        "lang_code": "cs",
+        "language_name": "Czech",
+        "country": "CZ"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/cs/cs_CZ/kasandra/medium/cs_CZ-kasandra-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.51
+  },
+  "piper-de_DE-mls-medium": {
+    "id": "piper-de_DE-mls-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "mls",
+    "language": [
+      {
+        "lang_code": "de",
+        "language_name": "German",
+        "country": "DE"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 236,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/de/de_DE/mls/medium/de_DE-mls-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.96
+  },
+  "piper-el_GR-joy-medium": {
+    "id": "piper-el_GR-joy-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "joy",
+    "language": [
+      {
+        "lang_code": "el",
+        "language_name": "Greek",
+        "country": "GR"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/el/el_GR/joy/medium/el_GR-joy-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.52
+  },
+  "piper-el_GR-rapunzelina-medium": {
+    "id": "piper-el_GR-rapunzelina-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "rapunzelina",
+    "language": [
+      {
+        "lang_code": "el",
+        "language_name": "Greek",
+        "country": "GR"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/el/el_GR/rapunzelina/medium/el_GR-rapunzelina-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-es_ES-carlfm-medium": {
+    "id": "piper-es_ES-carlfm-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "carlfm",
+    "language": [
+      {
+        "lang_code": "es",
+        "language_name": "Spanish",
+        "country": "ES"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/es/es_ES/carlfm/medium/es_ES-carlfm-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-es_MX-ald-x_low": {
+    "id": "piper-es_MX-ald-x_low",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "ald",
+    "language": [
+      {
+        "lang_code": "es",
+        "language_name": "Spanish",
+        "country": "MX"
+      }
+    ],
+    "quality": "x_low",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/es/es_MX/ald/x_low/es_MX-ald-x_low.onnx",
+    "compression": false,
+    "filesize_mb": 20.99
+  },
+  "piper-et_EE-news-medium": {
+    "id": "piper-et_EE-news-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "news",
+    "language": [
+      {
+        "lang_code": "et",
+        "language_name": "Estonian",
+        "country": "EE"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 4,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/et/et_EE/news/medium/et_EE-news-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.76
+  },
+  "piper-eu_ES-antton-medium": {
+    "id": "piper-eu_ES-antton-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "antton",
+    "language": [
+      {
+        "lang_code": "eu",
+        "language_name": "Basque",
+        "country": "ES"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/eu/eu_ES/antton/medium/eu_ES-antton-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-eu_ES-maider-medium": {
+    "id": "piper-eu_ES-maider-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "maider",
+    "language": [
+      {
+        "lang_code": "eu",
+        "language_name": "Basque",
+        "country": "ES"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/eu/eu_ES/maider/medium/eu_ES-maider-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-fa_IR-magnoliasis-medium": {
+    "id": "piper-fa_IR-magnoliasis-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "magnoliasis",
+    "language": [
+      {
+        "lang_code": "fa",
+        "language_name": "Farsi",
+        "country": "IR"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/fa/fa_IR/magnoliasis/medium/fa_IR-magnoliasis-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-fr_FR-gilles-medium": {
+    "id": "piper-fr_FR-gilles-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "gilles",
+    "language": [
+      {
+        "lang_code": "fr",
+        "language_name": "French",
+        "country": "FR"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/fr/fr_FR/gilles/medium/fr_FR-gilles-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-fr_FR-mls-medium": {
+    "id": "piper-fr_FR-mls-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "mls",
+    "language": [
+      {
+        "lang_code": "fr",
+        "language_name": "French",
+        "country": "FR"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 125,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/fr/fr_FR/mls/medium/fr_FR-mls-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.73
+  },
+  "piper-gu_IN-google-medium": {
+    "id": "piper-gu_IN-google-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "google",
+    "language": [
+      {
+        "lang_code": "gu",
+        "language_name": "Gujarati",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 35,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/gu/gu_IN/google/medium/gu_IN-google-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.82
+  },
+  "piper-hy_AM-gor-medium": {
+    "id": "piper-hy_AM-gor-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "gor",
+    "language": [
+      {
+        "lang_code": "hy",
+        "language_name": "Armenian",
+        "country": "AM"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/hy/hy_AM/gor/medium/hy_AM-gor-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.51
+  },
+  "piper-it_IT-serena-high": {
+    "id": "piper-it_IT-serena-high",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "serena",
+    "language": [
+      {
+        "lang_code": "it",
+        "language_name": "Italian",
+        "country": "IT"
+      }
+    ],
+    "quality": "high",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/it/it_IT/serena/high/it_IT-serena-high.onnx",
+    "compression": false,
+    "filesize_mb": 114.2
+  },
+  "piper-it_IT-serena-medium": {
+    "id": "piper-it_IT-serena-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "serena",
+    "language": [
+      {
+        "lang_code": "it",
+        "language_name": "Italian",
+        "country": "IT"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/it/it_IT/serena/medium/it_IT-serena-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.52
+  },
+  "piper-kn_IN-google-medium": {
+    "id": "piper-kn_IN-google-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "google",
+    "language": [
+      {
+        "lang_code": "kn",
+        "language_name": "Kannada",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 45,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/kn/kn_IN/google/medium/kn_IN-google-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.84
+  },
+  "piper-ko_KR-kss-medium": {
+    "id": "piper-ko_KR-kss-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "kss",
+    "language": [
+      {
+        "lang_code": "ko",
+        "language_name": "Korean",
+        "country": "KR"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/ko/ko_KR/kss/medium/ko_KR-kss-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-ku_TR-berfin_renas-medium": {
+    "id": "piper-ku_TR-berfin_renas-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "berfin_renas",
+    "language": [
+      {
+        "lang_code": "ku",
+        "language_name": "Kurmanji Kurdish",
+        "country": "TR"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 2,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/ku/ku_TR/berfin_renas/medium/ku_TR-berfin_renas-medium.onnx",
+    "compression": false,
+    "filesize_mb": 77.06
+  },
+  "piper-ml_IN-arjun-medium": {
+    "id": "piper-ml_IN-arjun-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "arjun",
+    "language": [
+      {
+        "lang_code": "ml",
+        "language_name": "Malayalam",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/ml/ml_IN/arjun/medium/ml_IN-arjun-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-ml_IN-google-medium": {
+    "id": "piper-ml_IN-google-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "google",
+    "language": [
+      {
+        "lang_code": "ml",
+        "language_name": "Malayalam",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 38,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/ml/ml_IN/google/medium/ml_IN-google-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.83
+  },
+  "piper-ml_IN-meera-medium": {
+    "id": "piper-ml_IN-meera-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "meera",
+    "language": [
+      {
+        "lang_code": "ml",
+        "language_name": "Malayalam",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/ml/ml_IN/meera/medium/ml_IN-meera-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-mr_IN-google-medium": {
+    "id": "piper-mr_IN-google-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "google",
+    "language": [
+      {
+        "lang_code": "mr",
+        "language_name": "Marathi",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 9,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/mr/mr_IN/google/medium/mr_IN-google-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.77
+  },
+  "piper-nl_BE-flemishguy-medium": {
+    "id": "piper-nl_BE-flemishguy-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "flemishguy",
+    "language": [
+      {
+        "lang_code": "nl",
+        "language_name": "Dutch",
+        "country": "BE"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/nl/nl_BE/flemishguy/medium/nl_BE-flemishguy-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-nl_NL-alex-medium": {
+    "id": "piper-nl_NL-alex-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "alex",
+    "language": [
+      {
+        "lang_code": "nl",
+        "language_name": "Dutch",
+        "country": "NL"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/nl/nl_NL/alex/medium/nl_NL-alex-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-nl_NL-mls-medium": {
+    "id": "piper-nl_NL-mls-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "mls",
+    "language": [
+      {
+        "lang_code": "nl",
+        "language_name": "Dutch",
+        "country": "NL"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 52,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/nl/nl_NL/mls/medium/nl_NL-mls-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.58
+  },
+  "piper-nl_NL-pim-medium": {
+    "id": "piper-nl_NL-pim-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "pim",
+    "language": [
+      {
+        "lang_code": "nl",
+        "language_name": "Dutch",
+        "country": "NL"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/nl/nl_NL/pim/medium/nl_NL-pim-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-nl_NL-ronnie-medium": {
+    "id": "piper-nl_NL-ronnie-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "ronnie",
+    "language": [
+      {
+        "lang_code": "nl",
+        "language_name": "Dutch",
+        "country": "NL"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/nl/nl_NL/ronnie/medium/nl_NL-ronnie-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-no_NO-nvcc-medium": {
+    "id": "piper-no_NO-nvcc-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "nvcc",
+    "language": [
+      {
+        "lang_code": "no",
+        "language_name": "Norwegian",
+        "country": "NO"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 10,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/no/no_NO/nvcc/medium/no_NO-nvcc-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.77
+  },
+  "piper-pt_PT-tugão-medium": {
+    "id": "piper-pt_PT-tugão-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "tugão",
+    "language": [
+      {
+        "lang_code": "pt",
+        "language_name": "Portuguese",
+        "country": "PT"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/pt/pt_PT/tug%C3%A3o/medium/pt_PT-tug%C3%A3o-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-ru_RU-natasha-medium": {
+    "id": "piper-ru_RU-natasha-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "natasha",
+    "language": [
+      {
+        "lang_code": "ru",
+        "language_name": "Russian",
+        "country": "RU"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/ru/ru_RU/natasha/medium/ru_RU-natasha-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-si_LK-google-medium": {
+    "id": "piper-si_LK-google-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "google",
+    "language": [
+      {
+        "lang_code": "si",
+        "language_name": "Sinhala",
+        "country": "LK"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 11,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/si/si_LK/google/medium/si_LK-google-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.77
+  },
+  "piper-sq_AL-edon-medium": {
+    "id": "piper-sq_AL-edon-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "edon",
+    "language": [
+      {
+        "lang_code": "sq",
+        "language_name": "Albanian",
+        "country": "AL"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/sq/sq_AL/edon/medium/sq_AL-edon-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-sv_SE-alma-medium": {
+    "id": "piper-sv_SE-alma-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "alma",
+    "language": [
+      {
+        "lang_code": "sv",
+        "language_name": "Swedish",
+        "country": "SE"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/sv/sv_SE/alma/medium/sv_SE-alma-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.43
+  },
+  "piper-te_IN-google-medium": {
+    "id": "piper-te_IN-google-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "google",
+    "language": [
+      {
+        "lang_code": "te",
+        "language_name": "Telugu",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 39,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/te/te_IN/google/medium/te_IN-google-medium.onnx",
+    "compression": false,
+    "filesize_mb": 76.83
+  },
+  "piper-te_IN-maya-medium": {
+    "id": "piper-te_IN-maya-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "maya",
+    "language": [
+      {
+        "lang_code": "te",
+        "language_name": "Telugu",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/te/te_IN/maya/medium/te_IN-maya-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-te_IN-padmavathi-medium": {
+    "id": "piper-te_IN-padmavathi-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "padmavathi",
+    "language": [
+      {
+        "lang_code": "te",
+        "language_name": "Telugu",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/te/te_IN/padmavathi/medium/te_IN-padmavathi-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.52
+  },
+  "piper-te_IN-venkatesh-medium": {
+    "id": "piper-te_IN-venkatesh-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "venkatesh",
+    "language": [
+      {
+        "lang_code": "te",
+        "language_name": "Telugu",
+        "country": "IN"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/te/te_IN/venkatesh/medium/te_IN-venkatesh-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.52
+  },
+  "piper-tt_RU-issai_female-medium": {
+    "id": "piper-tt_RU-issai_female-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "issai_female",
+    "language": [
+      {
+        "lang_code": "tt",
+        "language_name": "Tatar",
+        "country": "RU"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/tt/tt_RU/issai_female/medium/tt_RU-issai_female-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-uk_UA-lada-medium": {
+    "id": "piper-uk_UA-lada-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "lada",
+    "language": [
+      {
+        "lang_code": "uk",
+        "language_name": "Ukrainian",
+        "country": "UA"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/uk/uk_UA/lada/medium/uk_UA-lada-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.22
+  },
+  "piper-uk_UA-mykyta-high": {
+    "id": "piper-uk_UA-mykyta-high",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "mykyta",
+    "language": [
+      {
+        "lang_code": "uk",
+        "language_name": "Ukrainian",
+        "country": "UA"
+      }
+    ],
+    "quality": "high",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/uk/uk_UA/mykyta/high/uk_UA-mykyta-high.onnx",
+    "compression": false,
+    "filesize_mb": 114.2
+  },
+  "piper-uk_UA-oleksa-high": {
+    "id": "piper-uk_UA-oleksa-high",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "oleksa",
+    "language": [
+      {
+        "lang_code": "uk",
+        "language_name": "Ukrainian",
+        "country": "UA"
+      }
+    ],
+    "quality": "high",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/uk/uk_UA/oleksa/high/uk_UA-oleksa-high.onnx",
+    "compression": false,
+    "filesize_mb": 114.2
+  },
+  "piper-uk_UA-tetiana-high": {
+    "id": "piper-uk_UA-tetiana-high",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "tetiana",
+    "language": [
+      {
+        "lang_code": "uk",
+        "language_name": "Ukrainian",
+        "country": "UA"
+      }
+    ],
+    "quality": "high",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/uk/uk_UA/tetiana/high/uk_UA-tetiana-high.onnx",
+    "compression": false,
+    "filesize_mb": 114.2
+  },
+  "piper-ur_PK-aegis_female-medium": {
+    "id": "piper-ur_PK-aegis_female-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "aegis_female",
+    "language": [
+      {
+        "lang_code": "ur",
+        "language_name": "Urdu",
+        "country": "PK"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/ur/ur_PK/aegis_female/medium/ur_PK-aegis_female-medium.onnx",
+    "compression": false,
+    "filesize_mb": 63.52
+  },
+  "piper-ur_PK-fasih-medium": {
+    "id": "piper-ur_PK-fasih-medium",
+    "model_type": "vits",
+    "developer": "piper",
+    "name": "fasih",
+    "language": [
+      {
+        "lang_code": "ur",
+        "language_name": "Urdu",
+        "country": "PK"
+      }
+    ],
+    "quality": "medium",
+    "sample_rate": 22050,
+    "num_speakers": 1,
+    "url": "https://huggingface.co/rhasspy/piper-voices/resolve/6992629d6fdfcf57cbf19cae34e747a532a390f6/ur/ur_PK/fasih/medium/ur_PK-fasih-medium.onnx",
+    "compression": false,
+    "filesize_mb": 64.83
   }
 }

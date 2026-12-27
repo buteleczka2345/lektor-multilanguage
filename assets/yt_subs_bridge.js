@@ -108,10 +108,22 @@
             tracks: (pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks) || []
         };
     }
+    // [AGENT-EXP] 2026-12-26: 🌍 język lektora przychodzi w każdym poleceniu (d.tgt)
+    var tgt = 'pl';
+    function baza(l) { try { l = new Intl.Locale(String(l || '').replace(/^a\./, '')).language || ''; } catch (e) { return ''; } return { nb: 'no', nn: 'no', tl: 'fil' }[l] || l; }
+    function isTgt(l) { var b = baza(l); return !!b && b === baza(tgt); }
+    // kod i nazwa tego języka na liście „Automatyczne tłumaczenie” tego filmu (YouTube pisze np. iw, zh-Hans)
+    function ytTlang() {
+        var p = getPlayer(), pr = (p && p.getPlayerResponse && p.getPlayerResponse()) || window.ytInitialPlayerResponse;
+        var l = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.translationLanguages;
+        if (tgt === 'pl' || !Array.isArray(l) || !l.length) return { code: tgt, name: tgt === 'pl' ? 'Polski' : tgt };
+        var x = l.filter(function (y) { return y.languageCode === tgt; })[0] || l.filter(function (y) { return isTgt(y.languageCode); })[0];
+        return x ? { code: x.languageCode, name: (x.languageName && x.languageName.simpleText) || tgt } : null;
+    }
     function pickTrack(tracks) {
         var by = function (f) { for (var i = 0; i < tracks.length; i++) if (f(tracks[i])) return tracks[i]; return null; };
-        return by(function (t) { return /^pl/i.test(t.languageCode) && t.kind !== 'asr'; })
-            || by(function (t) { return /^pl/i.test(t.languageCode); })
+        return by(function (t) { return isTgt(t.languageCode) && t.kind !== 'asr'; })
+            || by(function (t) { return isTgt(t.languageCode); })
             || by(function (t) { return /^en/i.test(t.languageCode) && t.kind !== 'asr'; })
             || by(function (t) { return /^en/i.test(t.languageCode); })
             || by(function (t) { return t.kind !== 'asr'; })
@@ -139,7 +151,7 @@
         await sleep(300);
         var list = player.getOption('captions', 'tracklist') || [];
         var target = list.filter(function (x) { return x.languageCode === track.languageCode && (x.kind || '') === (track.kind || ''); })[0] || { languageCode: track.languageCode };
-        if (tlang) target = Object.assign({}, target, { translationLanguage: { languageCode: tlang, languageName: 'Polski' } });   // [AGENT-EXP]
+        if (tlang) target = Object.assign({}, target, { translationLanguage: { languageCode: tlang, languageName: (ytTlang() || {}).name || tlang } });   // [AGENT-EXP]
         player.setOption('captions', 'track', target);
         for (var i = 0; i < 30 && !cache.has(key); i++) await sleep(200);
         try {
@@ -153,14 +165,15 @@
     // ---------- Translator API Chrome ----------
     var translators = {};
     async function getTranslator(src) {
-        src = String(src || 'en').toLowerCase().split('-')[0];
-        if (translators[src]) return translators[src];
+        src = /^zh-(hant|tw|hk|mo)\b/i.test(src) ? 'zh-Hant' : String(src || 'en').toLowerCase().split('-')[0];   // [AGENT-EXP] 2026-12-27: chiński tradycyjny ma osobny pakiet
+        var para = src + '>' + tgt;
+        if (translators[para]) return translators[para];
         if (typeof self.Translator === 'undefined') throw new Error('Ta wersja Chrome nie ma Translator API');
-        var av = await self.Translator.availability({ sourceLanguage: src, targetLanguage: 'pl' });
-        if (av === 'unavailable') throw new Error('Brak tłumaczenia ' + src + '→pl w Chrome');
-        if (av === 'downloadable' || av === 'downloading') throw new Error('Pakiet ' + src + '→pl nie jest zainstalowany (chrome://on-device-translation-internals)');
-        translators[src] = await self.Translator.create({ sourceLanguage: src, targetLanguage: 'pl' });
-        return translators[src];
+        var av = await self.Translator.availability({ sourceLanguage: src, targetLanguage: tgt });
+        if (av === 'unavailable') throw new Error('Brak tłumaczenia ' + src + '→' + tgt + ' w Chrome');
+        if (av === 'downloadable' || av === 'downloading') throw new Error('Pakiet ' + src + '→' + tgt + ' nie jest zainstalowany (chrome://on-device-translation-internals)');
+        translators[para] = await self.Translator.create({ sourceLanguage: src, targetLanguage: tgt });
+        return translators[para];
     }
 
     function reply(reqId, data) {
@@ -171,6 +184,7 @@
     // [AGENT-EXP] 2026-10-15: słownik fraz z Pipera (assets/phrase_dict.js, wczytany przed tym plikiem — manifest.json).
     // Translator Chrome bierze idiomy dosłownie („Come on” → „No to dawaj”) — trafienie ze słownika wygrywa.
     function phraseLookup(text, lang) {
+        if (tgt !== 'pl') return '';   // słownik fraz jest tylko polski
         try { var P = window.__LektorPhrase; return (P && P.lookup(text, lang)) || ''; } catch (e) { return ''; }
     }
 
@@ -222,8 +236,12 @@
             if (!info.tracks.length) throw new Error('Ten film nie ma napisów');
             var track = pickTrack(info.tracks);
             // [AGENT-EXP] 2026-10-21: d.tlang = 'pl' → polska wersja od YouTube (polska ścieżka zostaje sobą)
-            var isPlTrack = /^pl/i.test(track.languageCode || '');
-            var tl = d.tlang && !isPlTrack ? d.tlang : '';
+            var isPlTrack = isTgt(track.languageCode);
+            var tl = '';
+            if (d.tlang && !isPlTrack) {
+                tl = (ytTlang() || {}).code;
+                if (!tl) throw new Error('YouTube nie tłumaczy na ten język');
+            }
             if (tl && track.isTranslatable === false) throw new Error('YouTube nie tłumaczy tej ścieżki');
             var cues = parseRaw(await getRaw(track, info.videoId, tl));
             if (!cues.length) throw new Error('Pusty plik napisów');
@@ -236,27 +254,36 @@
 
     // OPTIONS-PAGE: czy film jest polski (język audio / ręczne polskie napisy) — dla opcji „polskie kanały"
     function doMeta(d) {
-        var res = { polish: false };
+        // [AGENT-EXP] 2026-12-27: jezyk = film mówi w języku lektora, dub = to dubbing (nie oryginał). Film z kilkoma ścieżkami: liczy się
+        // WYBRANA ścieżka z odtwarzacza (id „pl.3”; „.4” = oryginał), więc działa w każdym języku i po przełączeniu w trakcie filmu.
+        var res = { jezyk: false, dub: false };
         try {
             var p = getPlayer();
             var pr = (p && p.getPlayerResponse && p.getPlayerResponse()) || window.ytInitialPlayerResponse;
-            var lang = (pr && pr.microformat && pr.microformat.playerMicroformatRenderer && pr.microformat.playerMicroformatRenderer.defaultAudioLanguage)
-                || (pr && pr.videoDetails && pr.videoDetails.defaultAudioLanguage);
-            if (typeof lang === 'string' && /^pl/i.test(lang.trim())) res.polish = true;
-            var tr = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks;
-            // [AGENT-EXP] 2026-10-28: automatyczne (asr) polskie napisy — YouTube robi je z mowy, więc film mówi po polsku.
-            // [FIX 2026-11-02] RĘCZNE polskie napisy już NIE znaczą „film po polsku”: mają je też zagraniczne filmy (TED,
-            // kanały popularnonaukowe) — i to najlepsze źródło dla lektora; wcześniej lektor przez nie milkł albo nie ściszał filmu.
-            if (Array.isArray(tr)) tr.forEach(function (t) { if (/^pl/i.test(t.languageCode || '') && t.kind === 'asr') res.polish = true; });
             res.videoId = pr && pr.videoDetails && pr.videoDetails.videoId;
+            var sciezka = '';
+            try { sciezka = String(p.getAudioTrack().getLanguageInfo().getId() || ''); } catch (e) {}
+            var id = /^([a-z]{2,3}(?:-[a-z0-9]+)*)\.(\d+)$/i.exec(sciezka);
+            if (id) {
+                res.jezyk = isTgt(id[1]);
+                res.dub = res.jezyk && id[2] !== '4';
+            } else {
+                var lang = (pr && pr.microformat && pr.microformat.playerMicroformatRenderer && pr.microformat.playerMicroformatRenderer.defaultAudioLanguage)
+                    || (pr && pr.videoDetails && pr.videoDetails.defaultAudioLanguage);
+                if (typeof lang === 'string' && isTgt(lang.trim())) res.jezyk = true;
+                // Jedna ścieżka: automatyczne napisy (asr) YouTube robi z mowy. RĘCZNE napisy nic nie znaczą — mają je też zagraniczne filmy.
+                var tr = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks;
+                if (Array.isArray(tr)) tr.forEach(function (t) { if (isTgt(t.languageCode) && t.kind === 'asr') res.jezyk = true; });
+            }
         } catch (e) {}
-        reply(d.reqId, { done: true, ok: true, polish: res.polish, videoId: res.videoId });
+        reply(d.reqId, { done: true, ok: true, jezyk: res.jezyk, dub: res.dub, videoId: res.videoId });
     }
 
     window.addEventListener('message', function (ev) {
         if (ev.source !== window || ev.origin !== location.origin) return;
         var d = ev.data;
         if (!d || d[TAG] !== 'req') return;
+        tgt = d.tgt || 'pl';
         if (d.cmd === 'get') doGet(d);
         else if (d.cmd === 'translate') doTranslate(d);
         else if (d.cmd === 'cancel') translateEpoch++;

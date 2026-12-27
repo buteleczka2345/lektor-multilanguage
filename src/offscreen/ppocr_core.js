@@ -18,7 +18,8 @@
         const ort = window.ort;
         if (!ort) throw new Error('brak onnxruntime-web (ort)');
         ort.env.wasm.wasmPaths = base + 'ort/';
-        ort.env.wasm.numThreads = 1;          // bez izolacji cross-origin wątki i tak nie działają
+        // [AGENT-EXP] 2026-12-27: wątki działają tylko przy izolacji cross-origin (dokument lektora ją ma)
+        ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) >> 1)) : 1;
         ort.env.wasm.proxy = false;
         const sess = {}, dicts = {};
         function session(key, file) {
@@ -132,7 +133,8 @@
                 const W = src.width, H = src.height;
                 const [boxes, chars] = await Promise.all([detect(src, W, H, MODELS[model].det), dict(model)]);
                 const lines = [];
-                for (const b of boxes.slice(0, 6)) {                         // napisy: najwyżej kilka linijek
+                lines.boxes = boxes.slice(0, 6);   // [AGENT-EXP] 2026-12-27: dla pism, których model nie zna (litery)
+                for (const b of lines.boxes) {                         // napisy: najwyżej kilka linijek
                     const r = await recLine(src, b, model, chars);
                     if (r.text) lines.push(r);
                 }
@@ -141,6 +143,41 @@
             // [AGENT-EXP] 🎯 auto-ramka: tylko wykrywanie (gdzie jest tekst), bez rozpoznawania liter — model tiny, szybko
             async find(src) {
                 return detect(src, src.width, src.height, MODELS.v6tiny.det);
+            },
+            // [AGENT-EXP] 2026-12-27: linijka → czarne litery na białym dla Tesseracta (rosyjski, ukraiński, koreański — PP-OCR ich nie zna).
+            // Litera = jasny punkt, który ma obok ciemną obwódkę; plamy dotykające brzegu to tło. Napis bez obwódki → sam próg jasności.
+            litery(src, box) {
+                const H = 64, m = 12, k = H / box.h, W = Math.max(8, Math.round(box.w * k)), n = W * H;
+                const c = cv(W + 2 * m, H + 2 * m), x = c.getContext('2d', { willReadFrequently: true });
+                x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+                x.imageSmoothingQuality = 'high';
+                x.drawImage(src, box.x, box.y, box.w, box.h, m, m, W, H);
+                const id = x.getImageData(m, m, W, H), d = id.data, L = new Uint8Array(n), M = new Uint8Array(n), S = W + 1, ink = new Int32Array(S * (H + 1)), R = 7;
+                for (let i = 0; i < n; i++) L[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 151 + d[i * 4 + 2] * 28) >> 8;
+                for (let y = 0; y < H; y++) for (let q = 0, s = 0; q < W; q++) { if (L[y * W + q] < 70) s++; ink[(y + 1) * S + q + 1] = ink[y * S + q + 1] + s; }
+                const ciemne = (q, y) => { const a = Math.max(0, q - R), b = Math.min(W, q + R + 1), e = Math.max(0, y - R) * S, f = Math.min(H, y + R + 1) * S; return ink[f + b] - ink[e + b] - ink[f + a] + ink[e + a]; };
+                let on = 0;
+                for (let i = 0; i < n; i++) if (L[i] >= 175 && ciemne(i % W, (i / W) | 0) >= 18) { M[i] = 1; on++; }
+                if (on < n * 0.03) for (let i = 0; i < n; i++) M[i] = L[i] >= 175 ? 1 : 0;
+                else {
+                    const seen = new Uint8Array(n), st = new Int32Array(n);
+                    for (let s0 = 0; s0 < n; s0++) {
+                        if (!M[s0] || seen[s0]) continue;
+                        let ile = 1, brzeg = 0; st[0] = s0; seen[s0] = 1;
+                        for (let p = 0; p < ile; p++) {   // st = lista punktów plamy
+                            const i = st[p], q = i % W, y = (i / W) | 0;
+                            if (!q || !y || q === W - 1 || y === H - 1) brzeg++;
+                            if (q && M[i - 1] && !seen[i - 1]) { seen[i - 1] = 1; st[ile++] = i - 1; }
+                            if (q < W - 1 && M[i + 1] && !seen[i + 1]) { seen[i + 1] = 1; st[ile++] = i + 1; }
+                            if (y && M[i - W] && !seen[i - W]) { seen[i - W] = 1; st[ile++] = i - W; }
+                            if (y < H - 1 && M[i + W] && !seen[i + W]) { seen[i + W] = 1; st[ile++] = i + W; }
+                        }
+                        if (brzeg > 3 || ile < 6) for (let p = 0; p < ile; p++) M[st[p]] = 0;
+                    }
+                }
+                for (let i = 0; i < n; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = M[i] ? 0 : 255; d[i * 4 + 3] = 255; }
+                x.putImageData(id, m, m);
+                return c;
             },
             async dispose() {
                 for (const k of Object.keys(sess)) { try { (await sess[k]).release(); } catch (e) { /* ignoruj */ } delete sess[k]; }

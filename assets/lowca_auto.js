@@ -26,10 +26,15 @@
       chrome.storage.onChanged.addListener(function (ch, area) { if (area === 'local' && ch.extTrJoinSentences) zdOn = ch.extTrJoinSentences.newValue !== false; });
   } catch (e) {}
   function zdPlain(t) { return String(t || '').replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').trim(); }
-  function zdEnds(t) { return /[.!?…。！？♪\])]["'”’»]*$/.test(zdPlain(t)); }
+  // [AGENT-EXP] 2026-12-27: koniec zdania w każdym piśmie (arabskie ؟, hindi ।, ormiańskie ։, greckie ;, 」 po znaku). Japoński, koreański, chiński, tajski itd.
+  // zwykle nie mają kropek, więc tam linijka jest całym zdaniem, chyba że kończy się przecinkiem albo partykułą, po której zdanie idzie dalej.
+  var ZD_KONIEC = /([.!?…。．！？｡♪\])）】］؟۔।॥։።။។\u037e]|\p{Script=Greek};)["'”’»」』】）]*$/u;
+  var ZD_BEZ_KROPEK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]["'”’»」』】）]*$/u;
+  var ZD_DALEJ = /(て|で|に|を|が|は|と|も|へ|や|から|まで|より|けど|けれど|ので|のに|たら|なら)$|(?<=[가-힣])(은|는|을|를|이|가|에|에서|의|와|과|도|로|고|서|면|지만|는데|니까)$/;
+  function zdEnds(t) { t = zdPlain(t); return ZD_KONIEC.test(t) || (ZD_BEZ_KROPEK.test(t) && !ZD_DALEJ.test(t)); }
   function zdEllipsis(t) { return /(\.\.\.|…)["'”’»]*$/.test(zdPlain(t)); }
   // nowa osoba („- Hi.”) albo dźwięk / muzyka („[wzdycha]”, „♪”) — od tego nie zaczyna się dalszy ciąg zdania
-  function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪]/.test(zdPlain(t)); }
+  function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪（【「『]/.test(zdPlain(t)); }
   // Czy „next” to dalszy ciąg zdania „cur” (gapMs = przerwa między nimi).
   function zdContinues(cur, next, gapMs) {
       var c = zdPlain(cur), n = zdPlain(next);
@@ -144,6 +149,9 @@
   function hasVideo() { try { return !!document.querySelector('video'); } catch (e) { return false; } }
   var curLabel = 'Łowca napisów';   // [AGENT-EXP] 2026-11-06: nazwa źródła w pasku lektora („czytam z: …”)
   function apply(items, keep) { try { if (window.__LIVEDUB_AUTO_APPLY__) window.__LIVEDUB_AUTO_APPLY__(items, keep, curLabel); } catch (e) {} }   // [AGENT-EXP] keep   // [FIX 2026-11-02] etykieta źródła: bez czyszczenia przeczytanych
+  // [AGENT-EXP] 2026-12-26: 🌍 język lektora (assets/i18n.js); bez podanego języka napisów inny niż polski rozpozna tłumacz
+  function TGT() { return self.MLi18n && self.MLi18n.tgt ? self.MLi18n.tgt() : 'pl'; }
+  function isPl(cues, lang) { return lang ? !!(self.MLi18n && self.MLi18n.isTgt(lang)) : TGT() === 'pl' && looksPl(cues); }
   function looksPl(cues) {
     var n = 0, m = Math.min(cues.length, 60);
     for (var i = 0; i < m; i++) if (/[ąćęłńśźżĄĆĘŁŃŚŹŻ]/.test(cues[i][2])) n++;
@@ -172,7 +180,7 @@
     });
   }
   async function translateAll(items, src, token, onProgress) {
-    var v = document.querySelector('video');
+    var S = window.__LektorSched, v = S && S.film ? S.film() : document.querySelector('video');   // [AGENT-EXP] 2026-12-27
     var now = v ? v.currentTime * 1000 : 0;
     var first = items.findIndex(function (c) { return c.endMs >= now; });
     if (first < 0) first = 0;
@@ -183,6 +191,7 @@
     var batches = 0;
     while (order.length) {
       if (token !== runToken) return;
+      if (window.__LivedubOpts && window.__LivedubOpts.trStoi()) { await window.__LivedubOpts.trWolno(); return token === runToken ? translateAll(items, src, token, onProgress) : undefined; }   // [AGENT-EXP] 2026-12-27: lektor wyłączony
       var batch = [], chars = 0;
       while (order.length && batch.length < 60 && chars < 2500) { var ix = order.shift(); batch.push(ix); chars += items[ix].src.length + 1; }
       // [AGENT-EXP] 2026-10-17: silnik z ustawień (domyślnie „lokalny”) — bez wymuszania lokalnego (local: true)
@@ -194,20 +203,23 @@
       if (onProgress && (++batches % 3 === 0 || !order.length)) onProgress();
     }
   }
+  var lastCues = null, lastLang = '';
+  try { if (self.MLi18n && self.MLi18n.onTgt) self.MLi18n.onTgt(function () { if (lastCues) { curItems = null; run(lastCues, lastLang); } }); } catch (e) {}
   async function run(cues, lang) {
     var token = ++runToken;
+    lastCues = cues; lastLang = lang;
     if (!cues) { curItems = null; apply(null); return; }   // [AGENT-EXP] 2026-10-25: przy nowych kwestiach stara lista gra, aż nowa gotowa
     var old = new Map();   // [AGENT-EXP] 2026-10-25: tłumaczenia z poprzedniej (krótszej) listy
     (curItems || []).forEach(function (c) { if (c.text) old.set(c.startMs + '|' + c.src, c.text); });
     // [AGENT-EXP] obce napisy: całe zdania do tłumaczenia (klucz pamięci liczony już z listy zdań)
-    if (zdOn && !(/^pl/i.test(lang || '') || (!lang && looksPl(cues)))) {
+    if (zdOn && !isPl(cues, lang)) {
       cues = zdMerge(cues.map(function (c) { return { startMs: c[0], endMs: c[1], text: c[2] }; }), 'text')
         .map(function (c) { return [c.startMs, c.endMs, c.text]; });
     }
     var key = cacheKey(cues);
     var mem = await msg({ action: 'PAMIEC_VIDEO_GET', key: key });
     if (token !== runToken) return;
-    var pl = /^pl/i.test(lang || '') || (!lang && looksPl(cues));
+    var pl = isPl(cues, lang);
     var items;
     if (mem && mem.ok && mem.data && Array.isArray(mem.data.cues) && mem.data.cues.length === cues.length) {
       items = mem.data.cues.map(function (c) { return { id: 'lowca_' + c[0] + '_' + hashStr(c[2]), startMs: c[0], endMs: c[1], src: c[2], text: c[3] || old.get(c[0] + '|' + c[2]) || '' }; });   // [AGENT-EXP] stałe id
@@ -218,7 +230,7 @@
     apply(items, !!curItems);
     curItems = items;
     if (!pl && items.some(function (c) { return !c.text; })) {
-      LOG('tłumaczę ' + items.length + ' kwestii na polski');
+      LOG('tłumaczę ' + items.length + ' kwestii na ' + TGT());
       cacheSave(key, lang, items);
       await translateAll(items, lang ? lang : 'auto', token, function () { cacheSave(key, lang, items); });
     } else cacheSave(key, lang, items);

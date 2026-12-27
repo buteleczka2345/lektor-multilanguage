@@ -38,10 +38,15 @@ if (!('__lektorBufPauza' in window)) {
         chrome.storage.onChanged.addListener(function (ch, area) { if (area === 'local' && ch.extTrJoinSentences) zdOn = ch.extTrJoinSentences.newValue !== false; });
     } catch (e) {}
     function zdPlain(t) { return String(t || '').replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').trim(); }
-    function zdEnds(t) { return /[.!?…。！？♪\])]["'”’»]*$/.test(zdPlain(t)); }
+    // [AGENT-EXP] 2026-12-27: koniec zdania w każdym piśmie (arabskie ؟, hindi ।, ormiańskie ։, greckie ;, 」 po znaku). Japoński, koreański, chiński, tajski itd.
+    // zwykle nie mają kropek, więc tam linijka jest całym zdaniem, chyba że kończy się przecinkiem albo partykułą, po której zdanie idzie dalej.
+    var ZD_KONIEC = /([.!?…。．！？｡♪\])）】］؟۔।॥։።။។\u037e]|\p{Script=Greek};)["'”’»」』】）]*$/u;
+    var ZD_BEZ_KROPEK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]["'”’»」』】）]*$/u;
+    var ZD_DALEJ = /(て|で|に|を|が|は|と|も|へ|や|から|まで|より|けど|けれど|ので|のに|たら|なら)$|(?<=[가-힣])(은|는|을|를|이|가|에|에서|의|와|과|도|로|고|서|면|지만|는데|니까)$/;
+    function zdEnds(t) { t = zdPlain(t); return ZD_KONIEC.test(t) || (ZD_BEZ_KROPEK.test(t) && !ZD_DALEJ.test(t)); }
     function zdEllipsis(t) { return /(\.\.\.|…)["'”’»]*$/.test(zdPlain(t)); }
     // nowa osoba („- Hi.”) albo dźwięk / muzyka („[wzdycha]”, „♪”) — od tego nie zaczyna się dalszy ciąg zdania
-    function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪]/.test(zdPlain(t)); }
+    function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪（【「『]/.test(zdPlain(t)); }
     // Czy „next” to dalszy ciąg zdania „cur” (gapMs = przerwa między nimi).
     function zdContinues(cur, next, gapMs) {
         var c = zdPlain(cur), n = zdPlain(next);
@@ -231,7 +236,10 @@ if (!('__lektorBufPauza' in window)) {
     }
 
     // Czy tekst wygląda na polski (diakrytyki / typowe polskie zbitki)?
+    // [AGENT-EXP] 2026-12-26: 🌍 inny język lektora: tekst z ekranu idzie zawsze przez tłumacza (rozpoznaje język; gotowy oddaje bez zmian)
+    function plTgt() { return !self.MLi18n || !self.MLi18n.tgt || self.MLi18n.tgt() === 'pl'; }
     function looksPolish(text) {
+        if (!plTgt()) return false;
         return /[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test(String(text));
     }
 
@@ -247,6 +255,7 @@ if (!('__lektorBufPauza' in window)) {
     var EN_WORDS_RE = /\b(?:the|and|you|your|yours|for|with|that|this|these|those|what|when|where|who|whom|how|why|not|but|was|were|are|is|am|be|been|being|have|has|had|will|would|can|could|should|shall|may|might|must|just|about|from|they|them|their|there|then|than|now|here|into|onto|out|off|over|under|up|down|back|again|get|got|getting|goes|going|went|gone|want|wants|know|knew|known|think|thought|really|very|please|thank|thanks|hello|hey|sorry|yeah|yes|okay|ok|come|comes|came|coming|look|looks|looked|wait|waits|stop|stopped|start|started|let|lets|because|which|while|else|also|too|some|any|all|only|even|ever|never|always|still|already|done|make|makes|made|say|says|said|tell|told|ask|asked|take|took|give|gave|find|found|need|needs|good|bad|best|right|wrong|new|old|great|little|much|more|most|other|another|same|such|each|every|enough|own|his|her|him|she|we|our|us|don't|doesn't|didn't|can't|won't|it's|i'm|we're|they're|you're|that's|what's)\b/gi;
 
     function looksEnglish(text) {
+        if (!plTgt()) return false;
         var t = String(text);
         if (looksPolish(t)) return false; // diakrytyki → na pewno nie odrzucamy
         if (PL_WORDS_RE.test(t)) return false; // polskie słowo bez diakrytyków → nie odrzucamy
@@ -391,16 +400,22 @@ if (!('__lektorBufPauza' in window)) {
 
     function clampPct(v) { v = Number(v); if (!isFinite(v)) return 20; return Math.max(0, Math.min(100, v)); }
 // ===== Wideo + ducking =====
+    var podpiete = new WeakSet();
     function getVideo() {
-        if (video && video.isConnected) return video;
-        video = document.querySelector('video');
-        if (video) {
-            video.addEventListener('seeked', function () { try { filePlayed.clear(); } catch (e) {} stopSpeech(); });   // [AGENT-EXP] cofnięcie → kwestie czytane jeszcze raz
-            video.addEventListener('pause', function () { pausedAtMs = video.currentTime * 1000; pauseSpeech(); }); // pauza filmu zawsze pauzuje lektora   // [FIX 2026-11-02] pausedAtMs
-            video.addEventListener('play', function () { if (enabled) { applyDuck(); rereadInterrupted(); } else if (duckReady && duckMemGet() !== null) restoreVolume(); });   // [AGENT-EXP] 2026-10-20   // [FIX 2026-11-02] rereadInterrupted
-            video.addEventListener('volumechange', function () { if (enabled && tabFocused) applyDuck(); });
-            if (enabled && tabFocused) applyDuck();
+        // [AGENT-EXP] 2026-12-27: film wybieramy za każdym razem od nowa (doczytał się, zmienił) — bez trzymania pierwszego znalezionego
+        var nowy = window.__LektorSched.film(video);
+        if (nowy === video) return video;
+        if (video && savedVolume !== null) { setV(video, savedVolume); savedVolume = null; duckMemSet(null); }   // poprzedni film odzyskuje głośność
+        video = nowy;
+        if (video && !podpiete.has(video)) {
+            podpiete.add(video);
+            var na = function (typ, f) { nowy.addEventListener(typ, function () { if (nowy === video) f(); }); };   // zdarzenia innego <video> nas nie dotyczą
+            na('seeked', function () { try { filePlayed.clear(); } catch (e) {} stopSpeech(); });   // [AGENT-EXP] cofnięcie → kwestie czytane jeszcze raz
+            na('pause', function () { if (window.__LektorSched.paused(video)) return; pausedAtMs = video.currentTime * 1000; pauseSpeech(); }); // pauza filmu zawsze pauzuje lektora   // [FIX 2026-11-02] pausedAtMs
+            na('play', function () { if (enabled) { applyDuck(); rereadInterrupted(); } else if (duckReady && duckMemGet() !== null) restoreVolume(); });   // [AGENT-EXP] 2026-10-20   // [FIX 2026-11-02] rereadInterrupted
+            na('volumechange', function () { if (enabled && tabFocused) applyDuck(); });
         }
+        if (video && enabled && tabFocused) applyDuck();
         return video;
     }
     // [AGENT-EXP] 2026-10-20: pamięć głośności sprzed ściszenia (localStorage strony). Netflix/YouTube same zapamiętują
@@ -471,6 +486,7 @@ if (!('__lektorBufPauza' in window)) {
         try { chrome.runtime.sendMessage({ action: 'TTS_CLEAR_BUFFER' }); } catch (e) {}
         try { filePreloaded.clear(); } catch (e) {}   // [AGENT-EXP]
         clearTimeout(speakTimer); speakTimer = null; pendingKey = null;
+        window.__LektorSched.resumeFilm();   // [AGENT-EXP] 2026-12-27: film czekał na zdanie, które właśnie ucięliśmy
         restoreVolume();
     }
 
@@ -614,7 +630,7 @@ if (!('__lektorBufPauza' in window)) {
             var style = window.getComputedStyle(el);
             if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
             if (el.closest && el.closest('[hidden], [aria-hidden="true"], [style*="display: none"], [style*="visibility: hidden"]')) return false;
-            if (el.closest && el.closest('[data-lektor-ocr]')) return false; // [AGENT-EXP] most OCR → tłumacz strony: czyta go sam OCR
+            if (el.closest && el.closest('[data-lektor-ocr], [data-lektor-ui]')) return false; // [AGENT-EXP] most OCR → tłumacz strony: czyta go sam OCR; panel i nakładka lektora
             var rect = el.getBoundingClientRect();
             if (rect.width === 0 && rect.height === 0) return false;
             return true;
@@ -677,7 +693,7 @@ if (!('__lektorBufPauza' in window)) {
                 if (text.length >= 2 && !isSystemPrompt(text)) {
                     var own = false;
                     if (CUSTOM_GROUP) { try { own = node.matches(CUSTOM_GROUP); } catch (e) {} }
-                    if (looksEnglish(text) && !(own && netTr)) continue; // oryginał EN (IT) — nigdy nie czytamy (własne źródło: po tłumaczeniu)
+                    if (looksEnglish(text) && !own) continue; // oryginał EN (IT) — nigdy nie czytamy (własne źródło: po tłumaczeniu)
                     results.push(text);
                     if (own) customHits.push(text);
                     subFoundNode = node;
@@ -746,6 +762,7 @@ if (!('__lektorBufPauza' in window)) {
         if (r && r.nodeType === 11) return r;               // Shadow DOM: cały shadow root
         var box = node, up = 0;
         while (box.parentElement && box.parentElement !== document.body && up < 3) { box = box.parentElement; up++; }
+        if (box === node && node.parentElement) box = node.parentElement;   // [AGENT-EXP] 2026-12-27: napis wprost w <body> — szukamy w pudełku, nie w samym napisie (inaczej nigdy go nie ma)
         return box;
     }
     function subCssPath(el) { // krótka ścieżka CSS do kontenera (id albo znacznik+klasy), do zapisu w pamięci
@@ -1100,8 +1117,9 @@ if (!('__lektorBufPauza' in window)) {
             applyDuck();
             var id = 'stream_' + Date.now() + '_' + key;
             panelLog(cleanAgain, 'spoken');
-            liveSrc(netTr ? 'na żywo: napisy ze strony → tłumacz' : 'na żywo: napisy ze strony');
-            chrome.runtime.sendMessage({
+            liveSrc(netTr || !plTgt() ? 'na żywo: napisy ze strony → tłumacz' : 'na żywo: napisy ze strony');
+            window.__LektorSched.pauseFor(vNow);
+            window.__LektorSched.send({
                 action: 'TTS_PLAY', id: id, text: cleanAgain, durationMs: 0,
                 videoTimeMs: vNow ? Math.round(vNow.currentTime * 1000) : 0
             });
@@ -1136,13 +1154,13 @@ if (!('__lektorBufPauza' in window)) {
     function getNetCaption() {
         var itTexts = collectITJoined();
         var own = customText(1);   // [FIX 2026-11-02] własne źródło z Kreatora ma pierwszeństwo (cały napis, obcy → tłumacz)
-        if (own) return { text: own, needTr: !(looksPolish(own) || PL_WORDS_RE.test(own)) };
+        if (own) return { text: own, needTr: !(looksPolish(own) || (plTgt() && PL_WORDS_RE.test(own))) };
         var natTexts = collectNative(document, [], itTexts);
         var all = itTexts.concat(natTexts);
         for (var i = all.length - 1; i >= 0; i--) {
-            if (looksPolish(all[i]) || PL_WORDS_RE.test(all[i])) return { text: all[i], needTr: false };
+            if (looksPolish(all[i]) || (plTgt() && PL_WORDS_RE.test(all[i]))) return { text: all[i], needTr: false };
         }
-        var src = natTexts.length ? natTexts : itTexts;
+        var src = natTexts.length && (plTgt() || !itTexts.length) ? natTexts : itTexts;
         if (!src.length) return null;
         return { text: src[src.length - 1], needTr: true };
     }
@@ -1164,7 +1182,10 @@ if (!('__lektorBufPauza' in window)) {
         // ENERGIA: czytamy TYLKO z zapamiętanego miejsca; brak → szukamy sami przy grającym filmie (IT, Kreator, wbudowane)
         if (!isIqiyi && !subLockAlive()) { subRelock(); if (!subLockAlive()) subAutoSearchIT(); if (!subLockAlive()) return; }   // [AGENT-EXP] 2026-10-24: IT samo; iQIYI — cała strona (collectITDeep)
         else if (!isIqiyi) subMaybeUpgradeIT();   // [FIX 2026-11-22]
-        if (netTr && !fileSubs.length) {
+        // [AGENT-EXP] 2026-12-27: własne źródło (Kreator, Łowca) tłumaczymy też przy silniku „lokalnym” — dawniej obcy napis przepadał albo był czytany
+        // po angielsku. Gdy obok jest Immersive Translate, zostaje jego tłumaczenie.
+        var tylkoWlasne = !netTr && plTgt() && !!CUSTOM_GROUP && !fileSubs.length && !collectITJoined().some(function (t) { return customHits.indexOf(t) === -1 && t !== customJoined(); }) && !!customText(1);
+        if (!fileSubs.length && (netTr || !plTgt() || tylkoWlasne)) {
             var c = getNetCaption();
             subAfterScan(!!c);
             if (!c) { zdLiveGone(); return; }   // [AGENT-EXP] napis zniknął — niedokończone zdanie czeka już tylko chwilę
@@ -1211,24 +1232,21 @@ if (!('__lektorBufPauza' in window)) {
     function pageShown() { return (window.__LektorSched && window.__LektorSched.visibleOrBg ? window.__LektorSched.visibleOrBg() : document.visibilityState === 'visible'); }
     function onFocus() {
         tabFocused = true;
-        if (bc) bc.postMessage({ cmd: 'active' });
         if (enabled) applyDuck();
     }
     function onBlur() {
         // Utrata fokusu okna (np. otwarcie popupu rozszerzenia) NIE zatrzymuje lektora;
         // zatrzymanie następuje dopiero przy ukryciu karty (visibilitychange poniżej).
         tabFocused = false;
-        if (bc) bc.postMessage({ cmd: 'inactive' });
     }
     window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible') onFocus();
-        else { tabFocused = false; if (!pageShown()) stopSpeech(); if (bc) bc.postMessage({ cmd: 'inactive' }); } // ukrycie karty nadal zatrzymuje lektora
+        else { tabFocused = false; if (!pageShown()) stopSpeech(); } // ukrycie karty nadal zatrzymuje lektora
     });
     if (bc) bc.onmessage = function (ev) {
         var d = ev.data || {};
-        if (d.cmd === 'active' && !tabFocused) { stopSpeech(); }
         if (d.cmd === 'candidate') {
             if (d.key) spokenKey[d.key] = Date.now();
             if (pendingKey === d.key) {
@@ -1318,7 +1336,10 @@ if (!('__lektorBufPauza' in window)) {
                 (function (ph) {
                     var chip = document.createElement('span');
                     chip.style.cssText = 'display:inline-flex;align-items:center;gap:3px;background:rgba(255,90,90,0.18);border:1px solid rgba(255,90,90,0.35);border-radius:999px;padding:1px 6px;margin:1px 3px 1px 0;font-size:9px;';
-                    chip.textContent = ph;
+                    var tx = document.createElement('span');
+                    tx.textContent = ph;
+                    tx.setAttribute('data-noi18n', '');   // fraza użytkownika
+                    chip.appendChild(tx);
                     var x = document.createElement('span');
                     x.textContent = '✕';
                     x.title = 'Usuń z blokad';
@@ -1342,70 +1363,31 @@ if (!('__lektorBufPauza' in window)) {
             icon.style.cssText = 'flex:0 0 auto;';
             var tx = document.createElement('span');
             tx.textContent = normalizeForCheck(text);
+            tx.dir = 'auto';
+            tx.setAttribute('data-noi18n', '');   // napis; podpowiedzi przycisków tłumaczymy
             tx.style.cssText = 'flex:1;word-break:break-word;' + (status === 'spoken' ? '' : 'opacity:0.55;text-decoration:line-through;');
             var bx = mkBtn('🚫', 'Zablokuj tę frazę', function () { addUserPhrase(text); });
             row.appendChild(icon); row.appendChild(tx); row.appendChild(bx);
             panelList.insertBefore(row, panelList.firstChild);
+            if (status === 'spoken') window.__LektorUI.caption(text);   // [AGENT-EXP] 2026-12-27: nakładka także poza YouTube i Netflixem
             while (panelList.childNodes.length > 30) panelList.removeChild(panelList.lastChild);
         } catch (e) {}
     }
 
+    var fsOpen = false;   // [AGENT-EXP] 2026-12-27: w pełnym ekranie najpierw sama pigułka; rozwinięcie tam nie zmienia zapisanego panelVisible
     function applyPanelVisibility() {
         try {
-            if (panelBox) panelBox.style.display = panelOn && panelVisible ? 'flex' : 'none';
-            if (panelPill) panelPill.style.display = panelOn && !panelVisible ? 'flex' : 'none'; // [AGENT-EXP] panelOn
+            var v = document.fullscreenElement ? fsOpen : panelVisible;
+            if (panelBox) panelBox.style.display = panelOn && v ? 'flex' : 'none';
+            if (panelPill) panelPill.style.display = panelOn && !v ? 'flex' : 'none'; // [AGENT-EXP] panelOn
         } catch (e) {}
     }
 
     function setPanelVisible(vis) {
+        if (document.fullscreenElement) { fsOpen = vis; applyPanelVisibility(); return; }
         panelVisible = vis;
         try { chrome.storage.local.set({ 'panelVisible': vis }); } catch (e) {}
         applyPanelVisibility();
-    }
-
-    // [AGENT-EXP] 2026-11-26: panel przesuwany — chwyć za nagłówek i przeciągnij; miejsce zapamiętane (lektorPanelPos, wspólne dla stron).
-    // Pigułka (panel zwinięty) stoi w tym samym miejscu i też się przeciąga; klik bez przesunięcia = rozwiń.
-    function makeDraggable(pairs) {   // pairs: [[element, uchwyt], ...] — wszystkie elementy dostają tę samą pozycję
-        var d = null, moved = false;
-        // zakotwiczenie od DOŁU (left + bottom): panel rozwija się z pigułki do góry
-        function place(x, b) {
-            x = Math.max(0, Math.min(window.innerWidth - 60, x));
-            b = Math.max(0, Math.min(window.innerHeight - 30, b));
-            pairs.forEach(function (p) { p[0].style.left = x + 'px'; p[0].style.bottom = b + 'px'; p[0].style.top = 'auto'; });
-        }
-        pairs.forEach(function (p) {
-            var el = p[0], h = p[1];
-            h.style.cursor = 'move';
-            h.addEventListener('mousedown', function (e) {
-                var c = e.target.closest && e.target.closest('button,input');
-                if (e.button !== 0 || (c && c !== h)) return;
-                d = { x0: e.clientX, y0: e.clientY, left: el.offsetLeft, bottom: window.innerHeight - el.offsetTop - el.offsetHeight };   // offset* = bez skali uiScale
-                moved = false;
-                e.preventDefault(); e.stopPropagation();
-            });
-            // po przeciągnięciu pigułki nie rozwijamy panelu
-            el.addEventListener('click', function (e) { if (moved) { moved = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
-        });
-        window.addEventListener('mousemove', function (e) {
-            if (!d) return;
-            if (!moved && Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) < 4) return;
-            moved = true;
-            place(d.left + e.clientX - d.x0, d.bottom - (e.clientY - d.y0));
-        }, true);
-        window.addEventListener('mouseup', function () {
-            if (!d) return;
-            d = null;
-            if (!moved) return;
-            setTimeout(function () { moved = false; }, 0);   // „click” zaraz po puszczeniu jest połknięty, następne kliknięcia działają
-            var s = pairs[0][0].style;
-            try { chrome.storage.local.set({ lektorPanelPos: { x: parseInt(s.left, 10), b: parseInt(s.bottom, 10) } }); } catch (e) {}
-        }, true);
-        try {
-            chrome.storage.local.get(['lektorPanelPos'], function (r) {
-                var p = r && r.lektorPanelPos;
-                if (p && isFinite(p.x) && isFinite(p.b)) place(p.x, p.b);   // stary zapis {x,y} (od góry) pomijamy
-            });
-        } catch (e) {}
     }
 
     function createPanel() {
@@ -1413,6 +1395,7 @@ if (!('__lektorBufPauza' in window)) {
         var root = document.body || document.documentElement;
         if (!root) return;
         panelBox = document.createElement('div');
+        panelBox.setAttribute('data-lektor-ui', '');   // [AGENT-EXP] 2026-12-27: chowany przy zrzucie ekranu dla OCR (jak w sub_panel.js)
         panelBox.style.cssText = 'position:fixed;left:10px;bottom:10px;z-index:2147483647;width:272px;max-height:40vh;display:flex;flex-direction:column;background:rgba(18,18,22,0.94);color:#e8e8e8;font:11px/1.35 system-ui,sans-serif;border:1px solid rgba(255,255,255,0.15);border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,0.5);overflow:hidden;';
         var head = document.createElement('div');
         head.style.cssText = 'display:flex;align-items:center;gap:5px;padding:5px 8px;border-bottom:1px solid rgba(255,255,255,0.12);font-weight:600;';
@@ -1475,6 +1458,7 @@ if (!('__lektorBufPauza' in window)) {
         panelBlocked = document.createElement('div');
         panelBlocked.style.cssText = 'padding:3px 8px;border-bottom:1px solid rgba(255,255,255,0.12);max-height:54px;overflow-y:auto;';
         panelBox.appendChild(panelBlocked);
+        window.__LektorPanelBox = { box: panelBox, przed: panelBlocked };   // [AGENT-EXP] 2026-12-27: pasek wczytany po panelu dołączy się sam
         panelList = document.createElement('div');
         panelList.style.cssText = 'overflow-y:auto;flex:1;min-height:0;';
         panelBox.appendChild(panelList);
@@ -1482,10 +1466,12 @@ if (!('__lektorBufPauza' in window)) {
         panelPill = document.createElement('button');
         panelPill.textContent = '🎤 Lektor';
         panelPill.title = 'Pokaż podgląd lektora';
+        panelPill.setAttribute('data-lektor-ui', '');
         panelPill.style.cssText = 'position:fixed;left:10px;bottom:130px;z-index:2147483647;display:none;align-items:center;gap:5px;background:rgba(18,18,22,0.94);color:#eee;border:1px solid rgba(255,255,255,0.25);border-radius:999px;padding:4px 10px;font:10px system-ui,sans-serif;cursor:pointer;';   // [AGENT-EXP] 2026-11-26: pigułka nad paskiem odtwarzacza
         panelPill.addEventListener('click', function () { setPanelVisible(true); });
         root.appendChild(panelPill);
-        makeDraggable([[panelBox, head], [panelPill, panelPill]]);   // [AGENT-EXP] 2026-11-26
+        window.__LektorUI.panel([[panelBox, head], [panelPill, panelPill]], function () { fsOpen = false; applyPanelVisibility(); });   // [AGENT-EXP] 2026-12-27: lektor_ui.js
+        try { if (self.MLi18n) { MLi18n.watch(panelBox); MLi18n.watch(panelPill); } } catch (e) {}   // [AGENT-EXP] 2026-12-27: język menu (jak sub_panel.js)
         renderBlockedChips();
         applyPanelVisibility();
     }
@@ -1582,7 +1568,7 @@ if (!('__lektorBufPauza' in window)) {
     function fileApply(f) {
         if (screenOnlyMode()) { lastFile = null; autoSubs = null; dropFileSubs(); return; }
         manualFile = !!(f && Array.isArray(f.cues) && f.cues.length);
-        if (manualFile) fileSrcName = /^🌐/.test(String(f.name || '')) ? 'bazy napisów: ' + String(f.name).replace(/^🌐\s*/, '') : 'plik napisów: ' + String(f.name || 'bez nazwy');
+        if (manualFile) fileSrcName = /^🌐/.test(String(f.name || '')) ? 'bazy napisów: „' + String(f.name).replace(/^🌐\s*/, '') + '”' : f.name ? 'plik napisów: „' + f.name + '”' : 'plik napisów';
         lastFile = manualFile ? f : null;   // [AGENT-EXP]
         if (!manualFile && autoSubs) { autoApplyNow(); return; }
         if (f && Array.isArray(f.cues) && f.cues.length) {
@@ -1641,7 +1627,7 @@ if (!('__lektorBufPauza' in window)) {
             if (domSrcSent !== srcName + fileSubs.length) { domSrcSent = srcName + fileSubs.length; S.setSource(srcName, fileSubs.length); }
             S.tick({
                 list: fileSubs, nowMs: v.currentTime * 1000, off: getOff(), rate: v.playbackRate || 1, lookaheadMs: fileLookahead,
-                budget: S.budgetFor(v), canPlay: S.canPlay(v), preloaded: filePreloaded, played: filePlayed,
+                budget: S.budgetFor(v), canPlay: S.canPlay(v), preloaded: filePreloaded, played: filePlayed, video: v,
                 onPlay: function (sub) {
                     pushSpoken(sub.text);
                     var w = String(sub.text || '').trim().split(/\s+/).filter(Boolean).length;
@@ -1651,6 +1637,9 @@ if (!('__lektorBufPauza' in window)) {
                     if (recentSpoken.length > 5) recentSpoken.shift();
                     applyDuck();
                     if (isBlockedPhrase(sub.text)) return false; // blokujemy "Only the translation ,,"
+                    // [AGENT-EXP] 2026-12-27: panel i nakładka także przy całych napisach (dawniej pusty panel, a „🚫” z panelu nie działało)
+                    if (isUserBlocked(sub.text)) { panelLog(sub.text, 'blocked'); return false; }
+                    panelLog(sub.text, 'spoken');
                 }
             });
         }, 50);
@@ -1691,5 +1680,4 @@ if (!('__lektorBufPauza' in window)) {
     }
     applyScanState();
     setInterval(applyScanState, 1000); // tani strażnik stanu (bez dotykania DOM)
-    if (bc && tabFocused) bc.postMessage({ cmd: 'active' });
 })();

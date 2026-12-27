@@ -53,6 +53,12 @@ function espeakChunks(t) {
 // never does ("iʲ" does not occur in the training data at all) -> normalise, so the model gets what it was trained on
 const fixPl = (ph) => ph.replace(/iʲ/g, "i");
 async function plPhon(text) { await useVoice("pl"); const t = normalizeText(text); return t.trim() ? fixPl(espeakChunks(t)) : ""; }
+export async function ipaJezyka(text, v) { await initPhonemizer(); await useVoice(v); return espeakChunks(text); }   // [AGENT-EXP] 2026-12-26: głosy z jezyki.js
+// [AGENT-EXP] 2026-12-26: surowe fonemy jednego kawałka z „^” między literami jednej głoski („t^ʃ”) — dla kokoro_web/fonemy.js.
+export async function ipaZLaczeniem(kawalki, v) {
+  await initPhonemizer(); await useVoice(v);
+  return kawalki.map((k) => getPhonemes(k, 0x02 | 0x80 | (94 << 8)).map((c) => (c.phonemes || "").trim()).filter(Boolean).join(" "));
+}
 async function enPhon(text) { await useVoice("en-us"); return espeakChunks(text).replace(/ʲ/g, ""); }   // same WASM quirk; en-us never has ʲ
 
 const VOICELESS = ["p", "t", "k", "f", "s", "ʃ", "θ", "h", "tʃ", "ˈp", "ˈt", "ˈk", "ˈf", "ˈs", "ˈʃ", "ˈθ", "ˈh", "ˌp", "ˌt", "ˌk", "ˌf", "ˌs", "ˌh"];

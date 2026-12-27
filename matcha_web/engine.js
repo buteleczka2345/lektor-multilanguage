@@ -9,6 +9,7 @@
 // zamiast 0,6 s, i oba schodziły na procesor). Gdy worker przejdzie na procesor (log z cpu: true) → forceCpu: pula rośnie
 // do 2 workerów (oba na procesorze), drugi od razu wczytuje model.
 import { splitSentences } from './zdania.js';
+import { GLOSY_JEZYKOW, adresPliku } from './jezyki.js';   // [AGENT-EXP] 2026-12-26
 
 const WORKER_TIMEOUT_MS = 180000;   // pierwsza synteza wczytuje model (~30–90 MB) i espeak
 const POOL_SIZE = 2;   // na procesorze; na karcie 1 (poolSize())
@@ -17,6 +18,7 @@ let pool = [];                      // { nr, worker, running: { id, job, timer }
 let slotNr = 0;
 let seq = 0;
 let forceCpu = false;
+export let naKarcie = false;   // [AGENT-EXP] 2026-12-27: ostatnia kwestia miała wokoder na karcie (PHONON_STAN)
 // [AGENT-EXP] 2026-10-24: dwa warianty (matcha.worker.js): 'kombi' — na karcie tylko wokoder, więc 2 workery naraz nie
 // przeszkadzają sobie (test: 2 workery, RTF 0,23); 'cpu_fp32' — wszystko na procesorze. Pula zawsze 2 workery.
 let tryb = 'kombi';
@@ -87,21 +89,55 @@ async function ensureModel(voice) {
     const keys = (await idb('readonly', (st) => st.getAllKeys(IDBKeyRange.bound(key(''), key('￿'))))).result.map(String);
     const has = (f) => keys.includes(key(f));
     if ([INT8_FILES, F32_FILES, DET_INT8_FILES, DET_F32_FILES, FULL_FILES, ['voices.json', 'matcha_pl_t2.onnx']].some((l) => l.every(has))) return;
+    const g = GLOSY_JEZYKOW[voice];   // [AGENT-EXP] 2026-12-26: inny język — jeden plik ONNX + symbole; HiFi-GAN-a w nim nie ma, więc bez Vocosa ani rusz
+    if (g && g.vocos) await pobierzVocos();
+    if (g && g.tekst === 'japonski') {
+        const [{ pobierzWszystkie }, { SLOWNIK_JA }] = await Promise.all([import('../src/offscreen/pobierz_model.js'), import('../kokoro_web/glosy.js')]);
+        await pobierzWszystkie(SLOWNIK_JA);
+    }
+    if (g && Object.keys(g.pliki).every(has)) return;
     const v1 = V1_VOICES.includes(voice);   // [AGENT-EXP] 2026-11-25: _3 tylko w starym repo, ze zwykłym koderem
     const own = OWN_F32_VOICES[voice];      // [AGENT-EXP] 2026-12-13: własny głos F32
     const full = FULL_VOICES[voice] || own; // [AGENT-EXP] 2026-11-25: _1 — jeden plik ~140 MB
-    const missing = (own ? DET_F32_FILES : full ? FULL_FILES : v1 ? DET_INT8_FILES : INT8_FILES).filter((f) => !has(f));
+    const missing = (g ? Object.keys(g.pliki) : own ? DET_F32_FILES : full ? FULL_FILES : v1 ? DET_INT8_FILES : INT8_FILES).filter((f) => !has(f));
     for (let i = 0; i < missing.length; i++) {
         const f = missing[i];
         log('matcha-web-pobieranie', voice + '/' + f + ' (' + (i + 1) + '/' + missing.length + ') z HuggingFace…');
-        const r = await fetch(full ? full + f : (v1 ? REPO_V1 : REPO) + voice + '/' + f);
+        const r = await fetch(g ? adresPliku(g, f) : full ? full + f : (v1 ? REPO_V1 : REPO) + voice + '/' + f);
         if (!r.ok) throw new Error(f + ': HTTP ' + r.status);
         const data = new Uint8Array(await r.arrayBuffer());
         if (/\.onnx$/.test(f) && !(data.length > 1024 * 1024 && data[0] === 0x08)) throw new Error(f + ' nie wygląda na model ONNX');
-        await idb('readwrite', (st) => st.put(data, key(f)));
+        await idb('readwrite', (st) => st.put(data.length > 1e8 ? new Blob([data]) : data, key(f)));   // [AGENT-EXP] 2026-12-26: tablica może mieć w IndexedDB najwyżej 127 MB, Blob — dowolnie
     }
     await idb('readwrite', (st) => st.put(Date.now(), key(own ? '_ok32' : '_ok')));   // [AGENT-EXP] 2026-12-13: popup widzi F32
-    log('matcha-web-pobieranie', 'głos ' + voice + ' pobrany (INT8) — następnym razem z pamięci, także bez internetu');
+    log('matcha-web-pobieranie', 'głos ' + voice + ' pobrany — następnym razem z pamięci, także bez internetu');
+}
+// [AGENT-EXP] 2026-12-26: wspólny wokoder Vocos (54 MB) nie siedzi już w paczce — pobierany raz z wydania sherpa-onnx (k2-fsa) pod ten sam klucz,
+// pod którym zapisuje go popup. Bez niego (np. brak internetu) worker używa HiFi-GAN z głosu, a pobranie próbuje się znowu po restarcie lektora.
+// shortcut: pobiera się też dla głosów, które mają własny wokoder (24 kHz, „pełne”); warunek po voices.json, gdyby to przeszkadzało.
+const VOCOS_URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/vocoder-models/vocos-22khz-univ.onnx', VOCOS_BAJTY = 53884024;
+let vocosStan = null;   // null | 'trwa' | 'koniec'
+let vocosP = null;      // trwające pobieranie — wspólne dla polskich głosów i innych języków
+function pobierzVocos() {
+    return vocosP || (vocosP = (async () => {
+        if ((await idb('readonly', (st) => st.getKey('matcha/vocos.onnx'))).result !== undefined) return;
+        log('matcha-web-pobieranie', 'Vocos (54 MB)…');
+        const r = await fetch(VOCOS_URL);
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const b = await r.blob();
+        if (b.size !== VOCOS_BAJTY) throw new Error('niepełny plik');
+        await idb('readwrite', (st) => st.put(b, 'matcha/vocos.onnx'));
+        log('matcha-web-pobieranie', 'Vocos pobrany — następnym razem z pamięci');
+    })().finally(() => { vocosP = null; }));
+}
+function vocosReady() {
+    if (wokoder !== 'vocos' || vocosStan === 'koniec') return true;
+    if (!vocosStan) {
+        vocosStan = 'trwa';
+        pobierzVocos().catch((e) => log('matcha-web-pobieranie-fail', 'Vocos: ' + ((e && e.message) || e) + ' — na razie HiFi-GAN'))
+            .then(() => { vocosStan = 'koniec'; pump(); });
+    }
+    return false;
 }
 // true = można liczyć; false = sprawdzanie / pobieranie w toku (potem pump() sam ruszy kolejkę)
 function modelReady(voice) {
@@ -127,6 +163,7 @@ function makeSlot() {
             if (d.cpu) goCpu();
             return;
         }
+        if (d.type === 'result' && d.info) naKarcie = d.info.karta;
         if (d.type === 'result' && d.info) slot.cpuOrt = !d.info.ortAll;   // lżejszy ort.wasm — nie trzeba wymieniać
         if (d.type === 'result' && d.info && d.info.gdzie === 'procesor') goCpu();   // też gdy karty nie było od początku (bez logu)
         if (!slot.running || d.id !== slot.running.id) return;
@@ -166,7 +203,7 @@ function pump() {
     for (;;) {
         const list = queue.urgent.length ? queue.urgent : queue.normal;
         if (!list.length) return;
-        if (!modelReady(list[0].msg.voice)) return;   // [AGENT-EXP] 2026-11-02: głos się pobiera — kolejka czeka
+        if (!modelReady(list[0].msg.voice) || (!GLOSY_JEZYKOW[list[0].msg.voice] && !vocosReady())) return;   // [AGENT-EXP] 2026-11-02: głos się pobiera — kolejka czeka
         // po przejściu na procesor: wolne workery zaczęte z kartą (ort.all — wolniejszy na procesorze) wymieniamy na nowe
         if (forceCpu) for (const s of pool.slice()) if (!s.running && !s.cpuOrt) killSlot(s);
         let slot = list[0].msg.nowy && pool.length < poolSize() ? null : pool.find((s) => !s.running);   // nowy: wczytanie modelu w NOWYM workerze
@@ -209,7 +246,7 @@ export function promote(ticket) {
 export function synthesizeWav(text, opts = {}) {
     setTryb(opts.tryb, opts.wokoder);   // [AGENT-EXP] 2026-10-24
     const base = { voice: opts.voice || 'male_voxcpm_4', steps: opts.steps === 2 ? 2 : 4,
-        temperature: opts.temperature, lengthScale: opts.lengthScale, style: opts.style };
+        temperature: opts.temperature, lengthScale: opts.lengthScale, style: opts.style, mowca: opts.mowca };
     const t0 = performance.now();
     const parts = poolSize() > 1 ? splitSentences(String(text || '')) : [String(text || '')];   // na karcie 1 worker — bez dzielenia
     const jobs = parts.length > 1

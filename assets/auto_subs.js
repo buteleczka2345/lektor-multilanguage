@@ -25,10 +25,15 @@
         chrome.storage.onChanged.addListener(function (ch, area) { if (area === 'local' && ch.extTrJoinSentences) zdOn = ch.extTrJoinSentences.newValue !== false; });
     } catch (e) {}
     function zdPlain(t) { return String(t || '').replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').trim(); }
-    function zdEnds(t) { return /[.!?…。！？♪\])]["'”’»]*$/.test(zdPlain(t)); }
+    // [AGENT-EXP] 2026-12-27: koniec zdania w każdym piśmie (arabskie ؟, hindi ।, ormiańskie ։, greckie ;, 」 po znaku). Japoński, koreański, chiński, tajski itd.
+    // zwykle nie mają kropek, więc tam linijka jest całym zdaniem, chyba że kończy się przecinkiem albo partykułą, po której zdanie idzie dalej.
+    var ZD_KONIEC = /([.!?…。．！？｡♪\])）】］؟۔।॥։።။។\u037e]|\p{Script=Greek};)["'”’»」』】）]*$/u;
+    var ZD_BEZ_KROPEK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]["'”’»」』】）]*$/u;
+    var ZD_DALEJ = /(て|で|に|を|が|は|と|も|へ|や|から|まで|より|けど|けれど|ので|のに|たら|なら)$|(?<=[가-힣])(은|는|을|를|이|가|에|에서|의|와|과|도|로|고|서|면|지만|는데|니까)$/;
+    function zdEnds(t) { t = zdPlain(t); return ZD_KONIEC.test(t) || (ZD_BEZ_KROPEK.test(t) && !ZD_DALEJ.test(t)); }
     function zdEllipsis(t) { return /(\.\.\.|…)["'”’»]*$/.test(zdPlain(t)); }
     // nowa osoba („- Hi.”) albo dźwięk / muzyka („[wzdycha]”, „♪”) — od tego nie zaczyna się dalszy ciąg zdania
-    function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪]/.test(zdPlain(t)); }
+    function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪（【「『]/.test(zdPlain(t)); }
     // Czy „next” to dalszy ciąg zdania „cur” (gapMs = przerwa między nimi).
     function zdContinues(cur, next, gapMs) {
         var c = zdPlain(cur), n = zdPlain(next);
@@ -79,7 +84,7 @@
         : /(^|\.)viki\.com$/.test(host) ? 'viki'
         : /(^|\.)bilibili\.tv$/.test(host) ? 'bilitv'
         : /(^|\.)bilibili\.com$/.test(host) ? 'bili'
-        : /(^|\.)primevideo\.com$/.test(host) || /amazon\.com\/video/.test(location.pathname) ? 'prime'
+        : /(^|\.)(primevideo|amazon)\.com$/.test(host) ? 'prime'
         : null;
     if (!SITE) return;
 
@@ -94,26 +99,26 @@
         'bahasa malaysia': 'ms', malay: 'ms', japanese: 'ja', italian: 'it', russian: 'ru', turkish: 'tr', hindi: 'hi', filipino: 'tl', burmese: 'my', khmer: 'km' };
     function nameToCode(n) { return NAME_CODE[String(n || '').trim().toLowerCase()] || 'und'; }
     // [FIX 2026-11-16] Domyślnie WŁ.: lektor sam ściąga cały plik napisów odcinka (jak w Ustawieniach).
-    var autoOn = true, lektorOn = true;
+    // [AGENT-EXP] 2026-12-21: całe napisy są też dla 🤐 cenzora — przy wyłączonym lektorze pobieramy je, gdy cenzor działa
+    // z pliku (cenzorOn). Lektor wtedy milczy (dom_content sprawdza `enabled`), a listę do cenzora wysyła dom_content.
+    var autoOn = true, lektorOn = true, cenzorOn = true;
+    function potrzebne() { return lektorOn || cenzorOn; }
     try {
-        chrome.storage.local.get(['enabled'], function (r) { if (r && r.enabled === false) lektorOn = false; });
+        chrome.storage.local.get(['enabled', 'cenzorOn'], function (r) { if (r && r.enabled === false) lektorOn = false; if (r && r.cenzorOn === false) cenzorOn = false; });
         chrome.storage.onChanged.addListener(function (ch, area) {
-            if (area !== 'local' || !ch.enabled) return;
-            lektorOn = ch.enabled.newValue !== false;
-            // lektor wyłączony = przerwij pobieranie/tłumaczenie (jakby go nie było)
-            if (!lektorOn) { runToken++; busy = false; curKey = ''; apply(null); }
+            if (area !== 'local' || !(ch.enabled || ch.cenzorOn)) return;
+            if (ch.enabled) lektorOn = ch.enabled.newValue !== false;
+            if (ch.cenzorOn) cenzorOn = ch.cenzorOn.newValue !== false;
+            // lektor i cenzor wyłączone = przerwij pobieranie/tłumaczenie (jakby go nie było)
+            if (!potrzebne()) { runToken++; busy = false; curKey = ''; apply(null); }
         });
-        chrome.storage.local.get(['autoSubsOn', 'autoSubsOnDemandV1'], function (r) {
-            if (!r || !r.autoSubsOnDemandV1) { // jednorazowa migracja: automat WŁ. (domyślne 2026-11-16)
-                try { chrome.storage.local.set({ autoSubsOn: true, autoSubsOnDemandV1: true }); } catch (e) {}
-                return;
-            }
-            autoOn = r.autoSubsOn === true;
-        });
+        // [AGENT-EXP] 2026-12-27: wyłączenie przerywa też tłumaczenie w toku; dawna migracja włączała opcję z powrotem przy pierwszej wizycie
+        var wylacz = function () { runToken++; busy = false; curKey = ''; apply(null); };
+        chrome.storage.local.get('autoSubsOn', function (r) { autoOn = !r || r.autoSubsOn !== false; if (!autoOn) wylacz(); });
         chrome.storage.onChanged.addListener(function (ch, area) {
             if (area !== 'local' || !ch.autoSubsOn) return;
-            autoOn = ch.autoSubsOn.newValue === true;
-            if (!autoOn) apply(null); else { curKey = ''; tick(); }
+            autoOn = ch.autoSubsOn.newValue !== false;
+            if (!autoOn) wylacz(); else { curKey = ''; tick(); }
         });
     } catch (e) {}
 
@@ -218,8 +223,32 @@
             }).filter(function (c) { return c.text && c.endMs > c.startMs; });
         } catch (e) { return []; }
     }
+    // [AGENT-EXP] 2026-12-21: TTML z Prime Video (<p begin="00:01:04.840" end="…">…<br/>…</p>)
+    function parseTtml(xml) {
+        var cues = [], re = /<(?:\w+:)?p\b([^>]*)>([\s\S]*?)<\/(?:\w+:)?p>/g, m;
+        while ((m = re.exec(xml))) {
+            var b = /\bbegin="([^"]+)"/.exec(m[1]), e = /\bend="([^"]+)"/.exec(m[1]);
+            var s = b ? tsMs(b[1]) : -1, en = e ? tsMs(e[1]) : -1;
+            var t = clean(m[2].replace(/&#(x?)([0-9a-f]+);/gi, function (_, x, n) { return String.fromCodePoint(parseInt(n, x ? 16 : 10)); })
+                .replace(/&quot;/g, '"').replace(/&apos;/g, "'"));
+            if (s < 0 || en <= s || !t) continue;
+            var last = cues[cues.length - 1];   // dwie linie jednej kwestii jako dwa <p>
+            if (last && last.startMs === s && last.endMs === en) last.text += ' ' + t;
+            else cues.push({ startMs: s, endMs: en, text: t });
+        }
+        return cues;
+    }
+    // Prime wpisuje xml:lang="eng" także w polskich plikach — język poznajemy po polskich literach.
+    // [AGENT-EXP] 2026-12-26: 🌍 język lektora (assets/i18n.js)
+    function TGT() { return self.MLi18n && self.MLi18n.tgt ? self.MLi18n.tgt() : 'pl'; }
+    function isTgt(l) { return self.MLi18n && self.MLi18n.isTgt ? self.MLi18n.isTgt(l) : /^pl/.test(l || ''); }
+    function looksPolish(cues) {
+        return cues.filter(function (c) { return /[łąęśćźż]/i.test(c.text); }).length > cues.length * 0.2
+            && cues.some(function (c) { return /ł/i.test(c.text); });
+    }
     function parseAny(text) {
         var t = String(text || '').trim();
+        if (/<(?:\w+:)?tt[\s>]/.test(t.slice(0, 2000))) return parseTtml(t);
         if (t[0] === '{') { var b = parseBiliJson(t); if (b.length) return b; }
         return parseVttSrt(t);
     }
@@ -321,23 +350,53 @@
         (d.subtitles || []).forEach(function (t) { if (t.url && t.lang_key && !map[t.lang_key] && !/\.ass(?:[?#]|$)/i.test(t.url)) map[t.lang_key] = t.url; });
         return Object.keys(map).map(function (k) { return { lang: k.toLowerCase(), name: k, url: map[k], id: q }; });
     }
-    async function tracksPrime() {
-        var out = [];
+    // [AGENT-EXP] 2026-12-21: Prime jak Netflix — auto_subs_hook.js podaje listę WSZYSTKICH napisów filmu zaraz po wejściu
+    // na jego stronę, więc polski plik bierzemy od razu, także gdy w odtwarzaczu wybrano inne napisy albo żadnych.
+    // hookData.prime = ostatnie listy [{ sig, at, tracks }], najnowsza na końcu (at = performance.now()).
+    // Zapas, gdy listy nie ma: adres .ttml2, który pobrał sam odtwarzacz (Observer — bufor 250 wpisów szybko się zapełnia).
+    var primeCur = null, primeSince = -1, primePath = location.pathname, primeSeen = null, primeDurs = {};
+    if (SITE === 'prime') {
         try {
-            var entries = performance.getEntriesByType('resource') || [];
-            var seen = {};
-            for (var i = 0; i < entries.length; i++) {
-                var url = String(entries[i].name || '');
-                if (!url || seen[url]) continue;
-                if (/subtitle|caption|ttml|vtt|timedtext|closedcaption/i.test(url)) {
-                    seen[url] = true;
-                    var lang = /pl|polish|polski/i.test(url) ? 'pl' : 'und';
-                    out.push({ lang: lang, name: lang === 'pl' ? 'Polski (PV)' : 'Napisy (PV)', url: url, id: location.pathname });
-                }
-            }
+            new PerformanceObserver(function (l) {
+                l.getEntries().forEach(function (e) {
+                    if (/\.(ttml2?|dfxp|vtt)(\?|$)/i.test(e.name)) primeSeen = { url: e.name, at: e.startTime };
+                });
+            }).observe({ type: 'resource', buffered: true });
         } catch (e) {}
-        return out;
+        waitHook(1);   // lista mogła przyjść przed nami
     }
+    // Która lista należy do filmu w odtwarzaczu. Lista następnego odcinka może przyjść, gdy gra jeszcze poprzedni —
+    // przechodzimy na nią dopiero, gdy zmieni się długość filmu albo adres strony.
+    function primeSync() {
+        var lists = hookData.prime || [], v = window.__LektorSched.film();   // [AGENT-EXP] 2026-12-27: długość filmu, nie zwiastunu
+        var dur = v && isFinite(v.duration) && v.duration > 90 ? v.duration : 0;   // krótsze = reklama
+        var same = function (l) { var d = primeDurs[l.sig]; return !!(d && dur && Math.abs(d - dur) <= 0.5); };
+        var fresh = primeCur && performance.now() - primeCur.at < 30000;   // świeża lista = już ten nowy film
+        if (location.pathname !== primePath) {
+            primePath = location.pathname;
+            if (primeCur && !fresh && !(same(primeCur) && !v.paused)) { primeCur = null; primeSince = performance.now() - 30000; }
+        }
+        if (primeCur && dur && primeDurs[primeCur.sig] && !same(primeCur)) {   // inny film w odtwarzaczu
+            if (fresh) primeDurs[primeCur.sig] = dur;
+            else { primeSince = primeCur.at; primeCur = null; }
+        }
+        if (!primeCur) {
+            var last = lists[lists.length - 1], znana = v && !v.paused && lists.filter(same).pop();   // gra film, który już znamy
+            if (znana) primeCur = znana;
+            else if (last && last.at > primeSince) primeCur = last;
+            else if (primeSeen && primeSeen.at > primeSince) {
+                primeCur = lists.filter(function (l) { return l.tracks.some(function (t) { return t.url === primeSeen.url; }); }).pop()
+                    || { sig: primeSeen.url, at: primeSeen.at, tracks: [{ lang: 'und', name: 'Prime Video', url: primeSeen.url }] };
+            }
+        }
+        if (primeCur && dur && !primeDurs[primeCur.sig]) primeDurs[primeCur.sig] = dur;
+        return primeCur ? pickTrack(primeCur.tracks) : null;
+    }
+    function primeKey() {
+        var t = primeSync();
+        return t ? 'prime|' + primePath + '|' + t.url.split('?')[0] : '';
+    }
+    async function tracksPrime() { return primeCur ? primeCur.tracks : []; }
     var TRACKS = { iq: tracksIq, wetv: tracksWetv, viki: tracksViki, bili: tracksBili, bilitv: tracksBiliTv, prime: tracksPrime };
 
     // WeTV: link bywa playlistą .m3u8 z jednym plikiem napisów
@@ -358,7 +417,7 @@
 
     function pickTrack(list) {
         var by = function (f) { return list.find(f) || null; };
-        return by(function (t) { return /^pl/.test(t.lang) && !t.ai; }) || by(function (t) { return /^pl/.test(t.lang); })
+        return by(function (t) { return isTgt(t.lang) && !t.ai; }) || by(function (t) { return isTgt(t.lang); })
             || by(function (t) { return /^en/.test(t.lang) && !t.ai; }) || by(function (t) { return /^en/.test(t.lang); })
             || by(function (t) { return !t.ai; }) || list[0] || null;
     }
@@ -375,7 +434,7 @@
     function translateList(src, texts, brk) {
         return new Promise(function (res) {
             try {
-                chrome.runtime.sendMessage({ action: 'EXT_TR_LIST', src: src, texts: texts, brk: brk }, function (r) {   // [AGENT-EXP] brk: kontekst
+                chrome.runtime.sendMessage({ action: 'EXT_TR_LIST', local: true, src: src, texts: texts, brk: brk }, function (r) {   // [AGENT-EXP] brk: kontekst
                     void chrome.runtime.lastError;
                     res(r && r.ok && Array.isArray(r.texts) ? r.texts : null);
                 });
@@ -383,7 +442,7 @@
         });
     }
     async function translateAll(cues, src, token, onProgress) {
-        var v = document.querySelector('video');
+        var v = window.__LektorSched.film();   // [AGENT-EXP] 2026-12-27
         var now = v ? v.currentTime * 1000 : 0;
         var first = cues.findIndex(function (c) { return c.endMs >= now; });
         if (first < 0) first = 0;
@@ -394,6 +453,7 @@
         var done = cues.length - order.length, batches = 0;
         while (order.length) {
             if (token !== runToken) return; // inny film — przerwij
+            if (window.__LivedubOpts && window.__LivedubOpts.trStoi()) { await window.__LivedubOpts.trWolno(); return token === runToken ? translateAll(cues, src, token, onProgress) : undefined; }   // [AGENT-EXP] 2026-12-27: lektor wyłączony
             var batch = [], chars = 0;
             while (order.length && batch.length < 60 && chars < 2500) { var ix = order.shift(); batch.push(ix); chars += cues[ix].src.length + 1; }
             var out = await translateList(src, batch.map(function (ix) { return cues[ix].src; }), ctxBrk(cues, batch));   // [AGENT-EXP]
@@ -435,6 +495,7 @@
 
     var curKey = '', runToken = 0, busy = false;
     function videoKey() {
+        if (SITE === 'prime') return primeKey();   // [AGENT-EXP] 2026-12-21: plik napisów = film (adres strony bywa ten sam)
         var u = new URL(location.href);
         return SITE + '|' + u.pathname + '|' + (u.searchParams.get('p') || '') + '|' + (u.searchParams.get('vid') || '');
     }
@@ -445,7 +506,7 @@
             apply(null);
             var mem = await cacheLoad(key);
             if (token !== runToken) return;
-            if (mem && zdOn && !mem.zd && !/^pl/.test(mem.lang || '')) mem = null;   // [AGENT-EXP] zapis sprzed „całych zdań” — od nowa
+            if (mem && zdOn && !mem.zd && !isTgt(mem.lang)) mem = null;   // [AGENT-EXP] zapis sprzed „całych zdań” — od nowa
             if (mem) {
                 if (mem.id) idOwner[mem.id] = key;
                 var memTr = { lang: mem.lang, id: mem.id };
@@ -474,12 +535,13 @@
             var cues = parseAny(text);
             if (!cues.length) { LOG('nie udało się pobrać/odczytać pliku napisów', tr.url); return; }
             if (token !== runToken) return;
-            var pl = /^pl/.test(tr.lang);
+            if (SITE === 'prime') { if (TGT() !== 'pl') tr.lang = 'und'; else if (looksPolish(cues)) tr.lang = 'pl'; }   // inny język niż polski rozpozna tłumacz
+            var pl = isTgt(tr.lang);
             if (!pl) cues = zdMerge(cues, 'text');   // [AGENT-EXP] całe zdania do tłumaczenia
             var items = cues.map(function (c, i) {
                 return { id: 'auto_' + token + '_' + i, startMs: c.startMs, endMs: c.endMs, src: c.text, text: pl ? c.text : '' };
             });
-            LOG('pobrano ' + items.length + ' kwestii (' + tr.lang + ')' + (pl ? '' : ' — tłumaczę na polski'));
+            LOG('pobrano ' + items.length + ' kwestii (' + tr.lang + ')' + (pl ? '' : ' — tłumaczę na ' + (TGT() === 'pl' ? 'polski' : TGT())));
             apply(items);
             cacheSave(key, tr, items); // plik już nie będzie pobierany ponownie
             if (!pl) await translateAll(items, tr.lang === 'und' ? 'auto' : tr.lang, token, function () { cacheSave(key, tr, items); });
@@ -495,7 +557,7 @@
         if (a) { runToken++; busy = false; curKey = ''; apply(null); } else tick();
     }); } catch (e) {}
     function tick() {
-        if (!lektorOn || sleeping()) return; // lektor wyłączony / uśpiony listą domen: nic nie pobieramy
+        if (!potrzebne() || sleeping()) return; // lektor i cenzor wyłączone / uśpiony listą domen: nic nie pobieramy
         if (!(window.__LektorSched && window.__LektorSched.visibleOrBg ? window.__LektorSched.visibleOrBg() : document.visibilityState === 'visible')) return; // karta w tle: nic nie robimy   // [AGENT-EXP] 2026-11-29: „Czytaj poza kartą”
         if (!autoOn) {
             // tryb „na żądanie”: nowy odcinek = koniec pobierania/tłumaczenia poprzedniego
@@ -505,6 +567,7 @@
         if (!document.querySelector('video')) return;
         var key = videoKey();
         if (key === curKey) return;
+        if (!key) { runToken++; busy = false; curKey = ''; apply(null); return; }   // Prime: nowy film, pliku napisów jeszcze nie ma
         curKey = key;
         // nowy odcinek: stare dane z odtwarzacza nie pasują
         if (SITE === 'iq' || SITE === 'wetv') hookData[SITE] = null;
@@ -518,9 +581,10 @@
         chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
             if (!msg) return;
             if (msg.action === 'LOAD_FULL_SUBS') {
-                if (!lektorOn) { sendResponse({ ok: false, error: 'Lektor jest wyłączony — włącz go, żeby pobrać napisy.' }); return true; }
+                if (!potrzebne()) { sendResponse({ ok: false, error: 'Lektor jest wyłączony — włącz go, żeby pobrać napisy.' }); return true; }
                 if (sleeping()) { sendResponse({ ok: false, error: 'Tej strony nie ma na liście domen lektora — dopisz ją w popupie (📋 ➕ Dodaj tę stronę) albo wyłącz „Tylko domeny z listy”.' }); return true; }
                 if (!document.querySelector('video')) { sendResponse({ ok: false, error: 'Nie widzę filmu na tej stronie — włącz odtwarzanie.' }); return true; }
+                if (!videoKey()) { sendResponse({ ok: false, error: 'Prime Video nie podał napisów do tego filmu — włącz film i spróbuj jeszcze raz.' }); return true; }   // [AGENT-EXP] 2026-12-21
                 curKey = videoKey();
                 if (SITE === 'iq' || SITE === 'wetv') hookData[SITE] = null;
                 lastStatus = 'Szukam napisów…';

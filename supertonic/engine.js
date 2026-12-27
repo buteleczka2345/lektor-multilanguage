@@ -14,9 +14,8 @@ import { loadTextToSpeechFromUrls, loadVoiceStyleFromUrls, setOrt } from './lib/
 import { getModelBaseUrl } from './lib/models.js';
 
 const MODEL_ID = 'supertonic-3';   // jedyny model Supertonic z językiem polskim
-const LANG = 'pl';                 // Lektor zawsze czyta po polsku
 export const DEFAULT_VOICE = 'Supertonic M1';
-export const VOICES = ['Supertonic M1', 'Supertonic M2', 'Supertonic F1', 'Supertonic F2'];
+export const VOICES = ['M1', 'M2', 'M3', 'M4', 'M5', 'F1', 'F2', 'F3', 'F4', 'F5'].map((x) => 'Supertonic ' + x);
 export const DEFAULT_STEPS = 4;
 const NATURAL_SPEED = 1.05;        // naturalne tempo modelu; prędkość lektora robi kolejka odtwarzania
 
@@ -99,7 +98,11 @@ async function modelUrlMap() {
 
 function voiceStyleUrl(voiceName) {
     const style = String(voiceName || DEFAULT_VOICE).replace('Supertonic ', '');
-    return objectUrl(downloadUrl('voice_styles/' + style + '.json'), voiceName);
+    const p = objectUrl(downloadUrl('voice_styles/' + style + '.json'), voiceName);
+    // [AGENT-EXP] 2026-12-27: głos pobiera się po modelu — bez tego stan „pobieram 6/6” zostawał na stałe
+    const koniec = () => { if (download.phase === 'download' && doneFiles.size === download.total) { download.phase = 'ready'; download.file = ''; } };
+    p.then(koniec, koniec);
+    return p;
 }
 
 // ===== Pula silników („sloty”) =====
@@ -213,7 +216,7 @@ async function createGpuSlot() {
             const style = await getStyle(job.voiceName);
             delete engine.cfgs.seed;
             try {
-                const { wav } = await engine.call(job.text, LANG, style, job.steps, job.speed, 1.0);
+                const { wav } = await engine.call(job.text, job.lang, style, job.steps, job.speed, 1.0);
                 return { samples: Float32Array.from(wav), sampleRate: engine.sampleRate };
             } catch (e) {
                 // np. utracone urządzenie GPU: ten silnik odpada, następna kwestia buduje nowy
@@ -290,7 +293,7 @@ async function createWorkerSlot() {
             isolated: info.isolated,
             async run(job) {
                 const styleUrl = await voiceStyleUrl(job.voiceName);
-                const r = await callWorker({ type: 'generate', ...job, lang: LANG, styleName: job.voiceName, styleUrl }, WORKER_GEN_TIMEOUT_MS);
+                const r = await callWorker({ type: 'generate', ...job, styleName: job.voiceName, styleUrl }, WORKER_GEN_TIMEOUT_MS);
                 return { samples: r.samples, sampleRate: r.sampleRate };
             },
             dispose(err) {
@@ -442,7 +445,8 @@ export function synthesizeWav(text, opts) {
             if (gen !== slotGen) throw new Error('Silnik zrestartowany');
             out = await slot.run({
                 text: String(text || ''),
-                voiceName: VOICES.indexOf(opts.voiceName) >= 0 ? opts.voiceName : DEFAULT_VOICE,
+                lang: opts.lang || 'pl',   // [AGENT-EXP] 2026-12-26: język lektora
+                voiceName: VOICES.indexOf(opts.voiceName) >= 0 || /^Supertonic moj~/.test(opts.voiceName) ? opts.voiceName : DEFAULT_VOICE,
                 steps: Math.max(1, Math.min(20, Number(opts.steps) || DEFAULT_STEPS)),
                 speed: NATURAL_SPEED
             });

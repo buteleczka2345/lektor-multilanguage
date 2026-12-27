@@ -140,16 +140,19 @@ function locInfo() {
 // ---------- Tłumacz Chrome (lokalnie) ----------
 const TR = { tr: null, creating: null, failed: '' };
 const srcLang = () => cfg.kartaLang.slice(0, 2);
+await self.MLi18n.ready;   // [AGENT-EXP] 2026-12-26: 🌍 język lektora
+const cel = () => self.MLi18n.tgt(), bezTlum = () => self.MLi18n.isTgt(srcLang());
+self.MLi18n.onTgt(() => { TQ.cache.clear(); resetTranslator('zmiana języka lektora'); trInfo(); });
 function trInfo() {
-    $('trInfo').textContent = srcLang() === 'pl' ? '🌐 Film po polsku — bez tłumaczenia'
-        : TR.tr ? '🌐 Tłumaczę ' + srcLang() + ' → pl (tłumacz Chrome)' : '🌐 ' + (TR.failed || 'przygotowuję tłumacza…');
+    $('trInfo').textContent = bezTlum() ? (cel() === 'pl' ? '🌐 Film po polsku — bez tłumaczenia' : '🌐 Film w języku lektora — bez tłumaczenia')
+        : TR.tr ? '🌐 Tłumaczę ' + srcLang() + ' → ' + cel() + ' (tłumacz Chrome)' : '🌐 ' + (TR.failed || 'przygotowuję tłumacza…');
 }
 function ensureTranslator() {
-    if (TR.tr || TR.creating || srcLang() === 'pl') return;
+    if (TR.tr || TR.creating || bezTlum()) return;
     if (!('Translator' in self)) { TR.failed = 'tłumacz Chrome niedostępny — napisy w oryginale'; L('❌ ' + TR.failed); trInfo(); return; }
-    L('tworzę tłumacza ' + srcLang() + ' → pl…');
+    L('tworzę tłumacza ' + srcLang() + ' → ' + cel() + '…');
     TR.creating = Translator.create({
-        sourceLanguage: srcLang(), targetLanguage: 'pl',
+        sourceLanguage: srcLang(), targetLanguage: cel(),
         monitor(m) { m.addEventListener('downloadprogress', (e) => { $('trInfo').textContent = '🌐 Pobieram tłumacza… ' + Math.round(e.loaded * 100) + '%'; }); },
     }).then((t) => { TR.tr = t; TR.creating = null; TR.failed = ''; L('tłumacz gotowy'); trInfo(); }, (err) => {
         TR.creating = null;

@@ -123,6 +123,29 @@
         };
     }
 
+    // ---- Prime Video: GetVodPlaybackResources → timedTextUrls.result.subtitleUrls (wszystkie języki naraz) ----
+    // [AGENT-EXP] 2026-12-21: jak na Netflixie — podgląd JSON.parse, bez własnych zapytań do serwisu.
+    if (/(^|\.)(primevideo|amazon)\.com$/.test(host)) {
+        var primeLists = [], oParse = JSON.parse;
+        JSON.parse = function () {
+            var r = oParse.apply(this, arguments);
+            try {
+                var subs = r && r.timedTextUrls && r.timedTextUrls.result && r.timedTextUrls.result.subtitleUrls;
+                if (Array.isArray(subs)) {
+                    var tracks = subs.filter(function (t) { return t && /^https:/.test(t.url || ''); }).map(function (t) {
+                        var kod = String(t.languageCode || '').toLowerCase(), m = /^([a-z]{2})(?:-|$)/.exec(kod);
+                        var lang = /^(zh|cmn|yue)\b/.test(kod) ? (/hant|tw|hk/.test(kod) ? 'zh-TW' : 'zh-CN') : m ? m[1] : 'und';
+                        return { lang: lang, name: String(t.displayName || t.languageCode || ''), url: t.url, id: '', sdh: !/^dialog$/i.test(t.subtype || '') };
+                    }).sort(function (a, b) { return Number(a.sdh) - Number(b.sdh); });   // zwykłe napisy przed wersją dla niesłyszących
+                    var sig = tracks.map(function (t) { return t.url; }).join('|') || 'brak ' + location.pathname;
+                    primeLists = primeLists.filter(function (l) { return l.sig !== sig; }).concat({ sig: sig, at: performance.now(), tracks: tracks }).slice(-10);
+                    post('prime', primeLists);
+                }
+            } catch (e) {}
+            return r;
+        };
+    }
+
     // ---- Żądania od lektora ----
     window.addEventListener('message', function (ev) {
         if (ev.source !== window) return;

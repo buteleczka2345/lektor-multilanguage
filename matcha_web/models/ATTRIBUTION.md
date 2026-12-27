@@ -14,12 +14,12 @@ The acoustic models are those of Matcha-TTS-PL-v2 (credits below), exported as s
   were used during training and are not distributed.
 - Licence compatibility: MIT and CC BY 4.0 material may be adapted and shared under CC BY-SA 4.0 with attribution.
 
-## Vocoder: Vocos 22 kHz (`vocos-22khz-univ.onnx`, added to this extension, not part of Matcha-TTS-PL)
+## Vocoder: Vocos 22 kHz (`vocos-22khz-univ.onnx`, downloaded by this extension on first use, not part of Matcha-TTS-PL)
 
 - Model: Vocos-mel-22khz, Copyright (c) 2024 Language Technologies Unit, Barcelona Supercomputing Center (BSC-LT) —
   https://huggingface.co/BSC-LT/vocos-mel-22khz — **Apache License 2.0** (`LICENSE-Apache-2.0-vocos.txt`).
 - File: ONNX version with added metadata, distributed by k2-fsa / sherpa-onnx (release `vocoder-models`),
-  https://github.com/k2-fsa/sherpa-onnx; included here unchanged.
+  https://github.com/k2-fsa/sherpa-onnx; used unchanged.
 - Training data listed by the authors: LibriTTS-R (CC BY 4.0), LJSpeech (public domain), Festcat (CC BY-SA 3.0),
   OpenSLR 69 Catalan (CC BY-SA 4.0).
 - Architecture and original code: H. Siuzdak, "Vocos: Closing the gap between time-domain and Fourier-based neural vocoders
@@ -846,3 +846,37 @@ Recordings: Wolne Lektury (https://wolnelektury.pl), Wolne Lektury foundation. L
 - Used: ~0.91 h
 - Changes: resampling 44.1 kHz -> 22.05 kHz, silence trimming, level normalisation, (optionally) re-transcription with Whisper; used as training data
 - Source/authors: Politechnika Wrocławska / Atlas Zasobów Otwartej Nauki (AZON), https://www.zasobynauki.pl/zasoby/korpus-nagran-probek-mowy-do-celow-budowy-modeli-akustycznych-dla-automatycznego-rozpoznawania-mowy,53293/
+
+# Other languages and engines (downloaded by this extension on first use, not included)
+
+Matcha-TTS models by other authors, used unchanged (table with exact revisions: `matcha_web/jezyki.js`):
+
+- English: `csukuangfj/matcha-icefall-en_US-ljspeech` — k2-fsa / icefall; training data LJSpeech (public domain).
+- Chinese: `csukuangfj/matcha-icefall-zh-baker` — k2-fsa / icefall; training data Baker (DataBaker) corpus, **non-commercial use only**.
+- Persian: `csukuangfj/matcha-tts-fa_en-musa`, `csukuangfj/matcha-tts-fa_en-khadijah` — models by mah92 (CC0).
+- Urdu: `AhsanTalal/urdu-matcha-tts`, `AhsanTalal/urdu-matcha-tts-female` (Apache-2.0).
+- Catalan: `OpenVoiceOS-Model-Exports/matcha-ca-multispeaker_wavenext-espeak` — Matxa, Projecte Aina / BSC-LT (GPL-3.0).
+- Galician: `OpenVoiceOS-Model-Exports/matcha-gl_es-celtia-graphemes`, `…-brais-graphemes` — Proxecto Nós (Apache-2.0).
+
+- English: `Akjava/matcha-tts_vctk-onnx` (VCTK corpus, CC-BY-4.0), `Akjava/matcha_tts_common_voice_01_en_001` (MIT).
+- Chinese + English: `csukuangfj/matcha-icefall-zh-en` by dengcunqin; vocoder `vocos-16khz-univ` (no licence stated).
+- Japanese: `Akjava/matcha-tts_ja_single-speaker_ja001ch` (MIT).
+- Vietnamese: `Cong123779/matcha-tts-vietnamese-onnx-int8` (MIT).
+- Persian: `mah92/Zahra-FA_EN-22KHz-Matcha-TTS-Model` by Ali Mahmoudi (no licence stated).
+- Urdu: `CholoAsis/qnvoice-urdu-matcha-tts` (Apache-2.0 / MIT).
+- Catalan: `OpenVoiceOS-Model-Exports/matcha-ca-multiaccent_wavenext-espeak` (GPL-3.0). Twi: `OpenVoiceOS-Model-Exports/matcha-tw-ghananlpcommunity-nano-espeak` by GhanaNLP (MIT).
+
+MeloTTS and Africa TTS (`kokoro_web/`):
+
+- MeloTTS by MyShell.ai (MIT), ONNX export by MiaoMint; text rules in `kokoro_web/melo.js` follow the MeloTTS source.
+- Africa TTS Turbo by AfriSpeech, based on Kyutai Pocket TTS — **CC-BY-NC-4.0, non-commercial use only**.
+- `kokoro_web/afrig2p.wasm`: africa-g2p by AfriSpeech (code Apache-2.0; language data sources: Omniglot, UNESCO “Alphabets of Africa”, see its DATA_LICENSE.md), compiled unchanged from commit 76b53a8, with utf8proc (`kokoro_web/utf8proc.LICENSE.md`).
+- `kokoro_web/kuromoji.js` 0.1.2 by Takuya Asano (Apache-2.0, `kuromoji.LICENSE.txt`, `kuromoji.NOTICE.md`); IPADIC dictionary downloaded from npm via jsDelivr.
+- `kokoro_web/azja.js`: phoneme tables from misaki (cutlet, pinyin-to-ipa; MIT / Apache-2.0).
+- Piper voices: `rhasspy/piper-voices` (licence of each voice in its MODEL_CARD).
+
+Kokoro and Kitten TTS (table: `kokoro_web/glosy.js`), all Apache-2.0:
+
+- Kokoro-82M v1.0 by hexgrad, ONNX by onnx-community; Polish and German fine-tunes by Software Mansion, ONNX by Shusek00 (`kokoro-kmp-models`).
+- Kitten TTS 2 Nano and Mini by KittenML.
+- Phoneme mapping in `kokoro_web/fonemy.js` follows misaki 0.9.4 (hexgrad, Apache-2.0) and kittenml 0.9.9 (KittenML, Apache-2.0).

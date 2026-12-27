@@ -138,9 +138,11 @@
   // Strona bez filmu: od razu śpi i czeka na film (onReady; w trakcie — ECO_NOVIDEO_MS = 0, pierwszy takt bez filmu)
   // — pierwszy film go włączy (ten jeden raz). [AGENT-EXP] 2026-10-17: było 2 s włączenia także bez filmu.
   // Ręczne „Szukaj dalej” / „Szukaj napisów” w popupie dalej działają.
+  // [AGENT-EXP] 2026-12-27: uśpionego budzi też sam odtwarzacz, gdy pobierze napisy, których Łowca nie ma (włączone później,
+  // inny język) — ecoTrop, bez szukania w tle. Napisy w kawałkach (kind 'segments'): nie zasypia, zbiera je do końca filmu.
   let ECO = true;
   const ECO_MIN_CUES = 15, ECO_SETTLE_MS = 2000, ECO_NOFIND_MS = 2000, ECO_NOVIDEO_MS = 0,   /* [AGENT-EXP] bez filmu = nie szukaj wcale */ ECO_MAIN_MIN_SEC = 90, ECO_HUNT_MS = 6000;   /* [FIX 2026-11-22] było 60 s — napisy łapią się w pierwszych sekundach, dłużej nic nie daje */
-  const eco = { parked: false, empty: false, video: false, done: false, why: '', timer: 0, cues: 0, label: '', huntUntil: 0, noParkKey: null, playMs: 0, idleMs: 0, lastAt: 0 };
+  const eco = { parked: false, empty: false, video: false, done: false, why: '', timer: 0, cues: 0, label: '', huntUntil: 0, noParkKey: null, trop: 0, playMs: 0, idleMs: 0, lastAt: 0 };
   function toggleEco() {
     ecoSet(!ECO);
     try { W.postMessage({ __lowca_eco_set: ECO }, '*'); } catch (e) {}   // mostek zapisuje w chrome.storage
@@ -379,10 +381,13 @@
     const a = m[1].split(/[-_]/)[0].toLowerCase();
     return (LANG2.has(a) || LANG3[a]) ? normLang(m[1]) : '';
   }
+  // [AGENT-EXP] 2026-12-27: sam język, także trzyliterowy („fil” to nie fiński) i pod starą nazwą
+  function langBase(l) { const a = String(l || '').split(/[-_]/)[0].toLowerCase(); return { iw: 'he', nb: 'no', nn: 'no', tl: 'fil', in: 'id', cmn: 'zh' }[a] || a; }
   function prefLangs() {
     let l = Array.isArray(CFG.preferredLangs) && CFG.preferredLangs.length ? CFG.preferredLangs : ((W.navigator && (W.navigator.languages || [W.navigator.language])) || []);
+    try { const tg = document.documentElement.getAttribute('data-ml-tgt'); if (tg) l = [tg].concat(Array.from(l)); } catch (e) { /* */ }   // [AGENT-EXP] 2026-12-26: najpierw język lektora
     const out = [];
-    for (let i = 0; i < l.length; i++) { const a = String(l[i] || '').slice(0, 2).toLowerCase(); if (a && out.indexOf(a) === -1) out.push(a); }
+    for (let i = 0; i < l.length; i++) { const a = langBase(l[i]); if (a && out.indexOf(a) === -1) out.push(a); }
     return out;
   }
   function extOf(u) {
@@ -1475,7 +1480,9 @@
       const what = (it.lang ? '[' + it.lang + '] ' : '') + (it.label ? it.label + ' ' : '') + (it.format ? '(' + it.format + ') ' : '') + (it.cues && it.cues.length ? plKw(it.cues.length) + ' ' : '') + (it.strong ? '' : '— niepotwierdzone ');
       report(info.layer, (isNew ? 'znaleziono: ' : 'te same napisy także w tej warstwie: ') + what, it.url ? shortUrl(it.url, 110) : '(treść w pamięci)');
     }
-    emit('found', pub(it));
+    const opis = pub(it);
+    if (hasCues && !it.lang) opis.probka = cues.slice(0, 40).map(function (c) { return c.text; }).join(' ').slice(0, 1500);   // [AGENT-EXP] 2026-12-27: mostek rozpozna język i odeśle komendą 'lang'
+    emit('found', opis);
     uiDirty(); notifyTop();
     if (hasCues) guard(ecoCheck);   // [AGENT-EXP] 🔋
     if (variants && variants.length) for (let vi = 0; vi < variants.length; vi++) { const v = variants[vi]; addItem({ key: key + '#' + (v.cls || vi), url: info.url, base: info.base, layer: info.layer, cues: v.cues, format: format, lang: v.lang, label: v.label, strong: true }); } // dodatkowe języki z jednego pliku (SAMI)
@@ -1490,7 +1497,7 @@
     else if (it.strong) s += 30;
     else s += 5;
     if (it.verified) s += 20;
-    const langs = prefLangs(); const l = (it.lang || '').slice(0, 2).toLowerCase();
+    const langs = prefLangs(); const l = langBase(it.lang);
     const idx = l ? langs.indexOf(l) : -1;
     if (idx >= 0) s += 50 - idx * 8;
     if (it.active) s += 30;
@@ -1782,7 +1789,13 @@
     const isSub = store.hlsSubKeys.has(keyFor(url)) || pl.segments.slice(0, 6).some(function (u) { return /\.(vtt|webvtt)(?=$|[?#])/i.test(u); });
     if (!isSub) return;
     const it = addItem({ url: url, layer: 'HLS', kind: 'hls', strong: true, format: 'hls', note: pl.segments.length + ' segmentów' });
-    if (it) { it.layers.add(layer); for (const s of pl.segments) store.hlsSeg.set(noHash(s), it); }
+    if (!it) return;
+    it.layers.add(layer); for (const s of pl.segments) store.hlsSeg.set(noHash(s), it);
+    // [AGENT-EXP] 2026-12-27: kawałki złapane przed listą całego pliku nie mogą z nią wygrać (lektor miałby tylko początek)
+    if (!pl.vod) return;
+    let bylo = false;
+    store.items.forEach(function (x, k) { if (x !== it && x.url && store.hlsSeg.get(noHash(x.url)) === it) { store.items.delete(k); bylo = true; } });
+    if (bylo) emit('found', pub(it));
   }
   function handleMPD(text, url) {
     const firstSet = text.indexOf('<AdaptationSet');
@@ -1840,6 +1853,8 @@
     lazyCues(it, function () { return mergeSegments(Array.from(it.segMap.values())); });
     if (cues && cues.length) it.verified = true;
     it.touched = Date.now();
+    // [AGENT-EXP] 2026-12-27: kolejny kawałek → lektor dostaje dłuższą listę (lowca_auto.js tłumaczy tylko nowe kwestie)
+    if (it.segMap.size > 1 && !it.zglos) it.zglos = setTimeout(function () { it.zglos = 0; if (SESJA && store.items.get(gk) === it) emit('found', pub(it)); }, 3000);
     uiDirty();
     return it;
   }
@@ -2563,7 +2578,8 @@
     });
     // window.postMessage — także komunikaty od rozszerzeń przeglądarki (np. wtyczek do napisów) i od innych ramek
     W.addEventListener('message', function (ev) {
-      try { const d = ev.data; if (d && typeof d === 'object' && d.__ush) return; const o = String(ev.origin || ''); inspectPayload(d, /^(chrome|moz|safari-web)-extension:/.test(o) ? 'Extension' : 'postMessage', o); } catch (e) {}
+      try { const d = ev.data; if (d && typeof d === 'object' && (d.__ush || Object.keys(d).some(function (k) { return /^__(lektor|lowca|livedub)/i.test(k); }))) return;   // własne wiadomości lektora (cenzor dostaje kwestie) to nie nowe napisy
+      const o = String(ev.origin || ''); inspectPayload(d, /^(chrome|moz|safari-web)-extension:/.test(o) ? 'Extension' : 'postMessage', o); } catch (e) {}
     }, true);
     guard(function () { const sw = W.navigator && W.navigator.serviceWorker; if (sw && sw.addEventListener) sw.addEventListener('message', function (ev) { try { inspectPayload(ev.data, 'ServiceWorker', ''); } catch (e) {} }); });
   }
@@ -3479,7 +3495,7 @@
   }
   function scanPerformance() { try { W.performance.getEntriesByType('resource').forEach(perfEntry); } catch (e) {} }
   function perfEntry(e) {
-    if (!SESJA) return;
+    if (!SESJA) { ecoTrop(e); return; }
     const u = e && e.name; if (typeof u !== 'string' || u.length > 3000 || RX.thumbs.test(u)) return;
     if (RX.subExt.test(u) || RX.ytTimed.test(u) || /\/texttracks?\//i.test(u)) { addItem({ url: u, layer: 'Performance', strong: true }); return; }
     const it = e.initiatorType; // kto zażądał zasobu: <track> to pewny trop, fetch/XHR ze słowem „subtitle…\" w ścieżce — słaby
@@ -3615,7 +3631,7 @@
     const pl = parseM3U8(smartDecode(r.bytes, r.ct) || '', url);
     if (!pl.segments.length && pl.subs.length && !depth) { // dostaliśmy playlistę główną — wybierz język
       const langs = prefLangs();
-      const pick = pl.subs.slice().sort(function (a, b) { const ia = langs.indexOf((a.lang || '').slice(0, 2).toLowerCase()), ib = langs.indexOf((b.lang || '').slice(0, 2).toLowerCase()); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); })[0];
+      const pick = pl.subs.slice().sort(function (a, b) { const ia = langs.indexOf(langBase(a.lang)), ib = langs.indexOf(langBase(b.lang)); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); })[0];
       if (pick.lang && !it.lang) it.lang = normLang(pick.lang);
       return assembleHLS(it, pick.url, 1);
     }
@@ -4101,7 +4117,7 @@
     E.eco = h('div', { class: 'rec' }, E.ecoText,
       btn('Szukaj dalej', 'Obudź Łowcę na tej stronie (do następnego filmu nie zaśnie sam)', function () { ecoWake('ręcznie', true); toast('Szukam dalej — Łowca nie zaśnie sam do następnego filmu.'); }));
     E.eco.style.display = 'none';
-    E.ecoBtn = btn(ECO ? 'Oszczędny: WŁ.' : 'Oszczędny: WYŁ.', 'Po znalezieniu napisów (min. ' + ECO_MIN_CUES + ' kwestii) albo gdy film gra ' + Math.round(ECO_NOFIND_MS / 1000) + ' s bez napisów, Łowca przestaje szukać — budzi go nowy film. Zapisywane w ustawieniach rozszerzenia.', toggleEco);
+    E.ecoBtn = btn(ECO ? 'Oszczędny: WŁ.' : 'Oszczędny: WYŁ.', 'Po znalezieniu napisów (min. ' + ECO_MIN_CUES + ' kwestii) albo gdy film gra ' + Math.round(ECO_NOFIND_MS / 1000) + ' s bez napisów, Łowca przestaje szukać — budzi go nowy film albo napisy włączone w odtwarzaczu. Zapisywane w ustawieniach rozszerzenia.', toggleEco);
     ui.panel = h('div', { class: 'panel', role: 'dialog', 'aria-label': 'Napisy na tej stronie' },
       h('div', { class: 'head' }, E.title,
         h('button', { class: 'x', type: 'button', title: 'Zamknij (Alt+N)', 'aria-label': 'Zamknij', onclick: function () { togglePanel(false); } }, '✕')),
@@ -4114,9 +4130,6 @@
         btn('Skanuj ponownie', 'Przeszukaj jeszcze raz stronę, odtwarzacz i obiekty window', function () { scanAll(true, true); toast('Przeskanowano stronę ponownie.'); }),
         btn('Głęboki skan', 'Przejrzyj też localStorage, Cache Storage i IndexedDB', function () { toast('Przeglądam magazyny przeglądarki…'); deepScan().then(function (n) { toast('Głęboki skan zakończony. Nowych znalezisk: ' + n + '.'); }); }),
         btn('Wymuś ścieżki', 'Każ przeglądarce wczytać ścieżki <track>, które odtwarzacz trzyma wyłączone', function () { const n = forceLoadTracks(); toast(n ? 'Wymuszono wczytanie ścieżek: ' + n + '. Za chwilę pojawią się na liście.' : 'Nie ma wyłączonych ścieżek do wczytania.'); }),
-        btn('OCR (eksperyment)', 'Włącz/wyłącz rozpoznawanie napisów wtopionych w obraz (Alt+O). Silnik i języki „w paczce” działają bez internetu.', ocrToggle),
-        ocrLangSelect(),
-        btn('Ramka OCR', 'Ustaw, którą część obrazu czyta OCR (przesuń / zmień rozmiar ramki nad filmem). Zapisuje się dla tej strony.', ocrFrameEdit),
         btn('Raport w konsoli', 'Wypisz w konsoli (F12), w której warstwie znaleziono napisy', function () { consoleReport(); toast('Raport wypisany w konsoli (F12).'); }),
         btn('Wyczyść', 'Opróżnij listę i zapis z ekranu', function () { resetStore(); ui.pvOpen.clear(); ui.pvState.clear(); ui.screenPv = false; ui.sig = null; renderPanel(); renderLive(); toast('Wyczyszczono.'); }),
         btn('Sesja: start/stop', 'Włącz/wyłącz łowienie na żądanie (bez ciągłego nasłuchu)', function () { if (SESJA) { stopSession(); toast('Sesja zatrzymana — zero nasłuchu.'); } else { ecoWake('ręcznie', eco.parked); toast('Sesja uruchomiona — skanuję stronę.'); } }),
@@ -4181,6 +4194,7 @@
     const want = uiWanted();
     if (!ui.built) { if (!want) return; buildUI(); if (!ui.built) return; }
     ui.host.style.display = want ? 'block' : 'none';
+    ui.fab.style.visibility = CFG.button === 'never' ? 'hidden' : '';   // miejsce zostaje — od niego liczy się położenie panelu
     const n = store.items.size;
     ui.badge.textContent = String(n); ui.badge.style.display = n ? '' : 'none';
     ui.fab.classList.toggle('idle', !(n > 0 || liveCount() > 0));
@@ -4499,7 +4513,7 @@
     attrsSeen = new WeakSet(); scriptsSeen = new WeakSet(); jsonSeen.clear(); reportedOnce.clear(); lastWinScan = 0;
     ccState.groups.clear(); mp4Tracks.clear(); mkvDirs.clear();
     trackList.forEach(function (i) { i.seen.clear(); i.cues.length = 0; i.read = 0; i.item = null; });
-    ui.lastCount = 0;
+    ui.lastCount = 0; eco.trop = 0;
     uiDirty(); uiLive(); notifyTop();
   }
   function pageKey() {
@@ -4584,7 +4598,9 @@
   function ecoClock() {
     const t = Date.now(), dt = eco.lastAt ? Math.min(3000, Math.max(0, t - eco.lastAt)) : 0;
     eco.lastAt = t;
-    if (!ecoCanPark() || t < eco.huntUntil || eco.timer || ecoCandidate()) return;
+    if (!ecoCanPark() || t < eco.huntUntil || eco.timer) return;
+    if (ecoCandidate()) { ecoCheck(); return; }
+    if (Array.from(store.items.values()).some(function (it) { return it.kind === 'segments' && it.verified; })) return;   // napisy w kawałkach — dochodzą przez cały film
     const vids = doc.getElementsByTagName('video');
     if (!vids.length && !media.size) {
       eco.idleMs += dt;
@@ -4598,6 +4614,22 @@
     if (!playing) return;
     eco.playMs += dt;
     if (eco.playMs >= ECO_NOFIND_MS) ecoParkEmpty('film gra ' + Math.round(eco.playMs / 1000) + ' s, a napisów brak', true);
+  }
+  // [AGENT-EXP] 2026-12-27: śpi, a odtwarzacz pobrał napisy, których nie mamy → budzimy i bierzemy je z pamięci przeglądarki.
+  // Kosztuje tylko sprawdzenie adresu; najwyżej 3 razy na film (strona, która w kółko coś pobiera, nie trzyma Łowcy na nogach).
+  function ecoTrop(e) {
+    if (!eco.parked || !eco.done || eco.trop >= 3) return;
+    const u = e && e.name, it = e && e.initiatorType;
+    if (typeof u !== 'string' || u.length > 3000 || !/^https?:/.test(u) || RX.thumbs.test(u)) return;
+    if (!RX.subExt.test(u) && !RX.endpoint.test(u) && it !== 'track' && !((it === 'fetch' || it === 'xmlhttprequest') && RX.keyword.test(u) && !RX.notSub.test(u))) return;
+    if (store.hlsSeg.has(noHash(u)) || store.items.has(keyFor(u)) || Array.from(store.items.values()).some(function (x) { return x.urls.indexOf(u) !== -1; })) return;
+    eco.trop++;
+    ecoWake('odtwarzacz pobrał napisy');
+    // napisy w segmentach: najpierw ich lista, pobrana chwilę wcześniej, potem sam plik
+    let l = [];
+    try { l = W.performance.getEntriesByType('resource').filter(function (x) { return x.startTime > e.startTime - 15000 && /\.m3u8(?=$|[?#])/i.test(x.name); }).map(function (x) { return x.name; }); } catch (e2) {}
+    const wez = function (x) { return W.fetch(x, { cache: 'force-cache' }).then(function (r) { return r.text(); }).catch(noop); };
+    Promise.all(Array.from(new Set(l.reverse())).slice(0, 5).map(wez)).then(function () { return wez(u); }).then(function () { if (SESJA) guard(function () { perfEntry(e); }); });
   }
   // nowy film / nowa podstrona albo „Szukaj dalej”. manual = do następnego filmu nie usypiamy sami.
   function ecoWake(reason, manual) {
@@ -4633,8 +4665,8 @@
     if (!E.eco) return;
     E.eco.style.display = eco.parked ? '' : 'none';
     E.ecoText.textContent = eco.empty
-      ? '🔋 Nie szukam dalej — ' + eco.why + '. ' + (eco.done ? 'Odśwież stronę, żeby szukać znowu.' : 'Film na stronie włączy Łowcę.')
-      : '🔋 Mam napisy (' + plKw(eco.cues) + (eco.label ? ', ' + eco.label : '') + ') — nie szukam dalej. Odśwież stronę, żeby szukać znowu.';   // [AGENT-EXP] raz na stronę
+      ? '🔋 Nie szukam dalej — ' + eco.why + '. ' + (eco.done ? 'Włącz napisy w odtwarzaczu, a złapię je sam.' : 'Film na stronie włączy Łowcę.')
+      : '🔋 Mam napisy (' + plKw(eco.cues) + (eco.label ? ', ' + eco.label : '') + ') — nie szukam dalej.';   // [AGENT-EXP] raz na stronę
   }
 
   /* ═══ 18. OCR — napisy wtopione w obraz (EKSPERYMENT; domyślnie wyłączony) ═══
@@ -4942,13 +4974,29 @@
     emit('parked', { cues: eco.cues, lang: '', label: eco.label });
     emit('session', { on: false });
   }
+  // [AGENT-EXP] 2026-12-27: „Szukaj napisów” kliknięte, gdy strona dawno pobrała napisy albo opis filmu (JSON z ich adresem), a adres nic nie mówi
+  // („/api/subs?id=7”). Prosimy o te małe odpowiedzi jeszcze raz (zwykle z pamięci przeglądarki); przechodzą przez nasze haki jak przy starcie strony.
+  let wczesniejszeUrl = '';
+  async function wczesniejsze() {
+    if (wczesniejszeUrl === W.location.href || ecoCandidate()) return;
+    wczesniejszeUrl = W.location.href;
+    const waga = function (u) { return (RX.keyword.test(u) ? 4 : 0) + (/sub|cc|cap|text|track|lang/i.test(u) ? 2 : 0) + (/player|video|episode|stream|source|watch|media|config|embed/i.test(u) ? 1 : 0); };
+    let l = [];
+    try {
+      l = W.performance.getEntriesByType('resource').filter(function (e) {
+        return (e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') && /^https?:/.test(e.name) && e.name.length < 3000 && !RX.notSub.test(e.name) && !RX.thumbs.test(e.name)
+          && !/\.(m4s|mp4|m3u8|mpd)(?=$|[?#])/i.test(e.name) && (!e.decodedBodySize || (e.decodedBodySize > 60 && e.decodedBodySize < 3000000));
+      }).map(function (e) { return e.name; });
+    } catch (e) { return; }
+    l = Array.from(new Set(l)).filter(waga).sort(function (a, b) { return waga(b) - waga(a); }).slice(0, 12);
+    for (let i = 0; i < l.length && SESJA; i++) { try { await (await W.fetch(l[i], { cache: 'force-cache' })).text(); } catch (e) {} }
+  }
   // Komendy od mostka (świat izolowany → window.postMessage).
   // Start może nieść flagę gui (z checkboxa w Ustawieniach): gui:true = pokaż GUI od razu.
   // Pokaż/schowaj GUI (checkbox „Pokazuj GUI Łowcy”). SESJA startuje jako true (wstrzyknięcie = Start),
   // więc startSession() zwykle wraca od razu — dlatego GUI odświeżamy tu jawnie.
-  // 'always' = przycisk CC widoczny od razu, nie dopiero po znalezisku.
   function applyGui(on) {
-    if (on) { CFG.guiQuiet = false; CFG.button = 'always'; UI_QUIET.reveal = true; }
+    if (on) { CFG.guiQuiet = false; CFG.button = 'never'; UI_QUIET.reveal = true; }   // [AGENT-EXP] 2026-12-27: jeden przycisk CC na stronie (lowca_cc_stub.js); Łowca ma tylko panel
     else { CFG.guiQuiet = true; CFG.button = 'never'; UI_QUIET.reveal = false; if (ui.open) togglePanel(false); }
     if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', refreshUI, { once: true }); else refreshUI();
   }
@@ -4964,10 +5012,12 @@
         if (eco.parked && ecoCandidate()) ecoReplay();
         else if (eco.parked) ecoWake('ręcznie (Szukaj napisów)');
         else startSession();
+        wczesniejsze();
       }
       else if (d.cmd === 'stop') { eco.huntUntil = 0; if (eco.parked) { eco.parked = false; eco.empty = false; ecoUi(); } stopSession(); }   // ręczny stop: śpi do „Szukaj napisów”, nowy film go nie budzi
       else if (d.cmd === 'eco') ecoSet(d.eco !== false);   // [AGENT-EXP] 🔋 z ustawień (mostek)
       else if (d.cmd === 'state') emit('session', { on: SESJA });
+      else if (d.cmd === 'lang') store.items.forEach(function (it) { if (it.id === d.id && !it.lang) { it.lang = normLang(d.lang); uiDirty(); } });   // [AGENT-EXP] 2026-12-27: język z treści (mostek)
       else if (d.cmd === 'gui') { try { applyGui(!!d.gui); } catch (e) {} }
       else if (d.cmd === 'best') sendBest(); // lowca_auto.js: kwestie najlepszych napisów → lektor
       // [FIX 2026-11-25] dom_content.js: inny film w tym samym odtwarzaczu (adres bez zmian) — jak nowa strona:
@@ -5053,7 +5103,7 @@
   });
   if (CFG.hotkeys) W.addEventListener('keydown', function (e) {
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return; // sam lewy Alt (AltGr ustawia też Ctrl)
-    const act = e.code === 'KeyN' ? togglePanel : e.code === 'KeyP' ? downloadBest : e.code === 'KeyK' ? copyCurrent : e.code === 'KeyO' ? ocrToggle : null;
+    const act = e.code === 'KeyN' ? togglePanel : e.code === 'KeyP' ? downloadBest : e.code === 'KeyK' ? copyCurrent : null;   // [AGENT-EXP] 2026-12-27: bez Alt+O — OCR jest jeden, w menu CC
     if (!act) return;
     if (!IS_TOP && !store.items.size && !media.size) return;
     e.preventDefault(); e.stopPropagation();

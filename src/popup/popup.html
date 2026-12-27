@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pl">
+<html lang="pl" data-kierunek>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -25,6 +25,12 @@
             <button id="layoutEditBtn" class="icon-btn edit" type="button" title="Edytuj układ popupu (przestaw, schowaj, przenieś moduły)" aria-pressed="false">✏️</button>
             <button id="openOptionsBtn" class="icon-btn" type="button" title="Wszystkie ustawienia (strona HTML)">⚙️</button>
         </header>
+        <!-- [AGENT-EXP] 2026-12-26: 🌍 jeden wybór: język tłumaczenia, głosów, cenzora i menu -->
+        <div class="jezyk-row">
+            <label for="lektorLangSelect">🌍 Język lektora</label>
+            <select id="lektorLangSelect" data-noi18n title="Język lektora / Narrator language"></select>
+        </div>
+        <div class="footnote" id="lektorLangInfo" aria-live="polite" hidden></div>
         <nav class="tabs" role="tablist">
             <button class="tab active" type="button" role="tab" data-tab="lektor">Lektor</button>
             <button class="tab" type="button" role="tab" data-tab="napisy">Napisy</button>
@@ -48,7 +54,7 @@
 
         <!-- [AGENT-EXP] 2026-11-14: jedno miejsce, w którym widać, co NAPRAWDĘ robi lektor i cenzor -->
         <div class="card" data-mod="status" id="statusCard">
-            <div class="card-head"><b>Status</b><span style="display:flex;align-items:center;gap:6px;"><!-- [AGENT-EXP] 2026-11-26 --><button type="button" class="mini" id="statusRefresh" style="width:28px;font-size:12px;" title="Odśwież napisy: zapomnij napisy tego filmu i przeładuj stronę">🔄</button><span class="pill" id="statusPill">—</span></span></div>
+            <div class="card-head"><b>Status</b><span class="sprzet" id="statusSprzet" hidden></span><!-- [AGENT-EXP] 2026-12-27: na czym działa lektor --><span style="display:flex;align-items:center;gap:6px;"><!-- [AGENT-EXP] 2026-11-26 --><button type="button" class="mini" id="statusRefresh" style="width:28px;font-size:12px;" title="Odśwież napisy: zapomnij napisy tego filmu i przeładuj stronę">🔄</button><span class="pill" id="statusPill">—</span></span></div>
             <div id="statusLines" class="footnote">—</div>
         </div>
         <div class="card hero switch-row" data-mod="lektor">
@@ -83,34 +89,50 @@
                 <!-- [AGENT-EXP] 2026-10-24: Matcha 🌐 domyślna (na górze); Sherpa bez wbudowanego głosu — tylko pobrane/własne -->
                 <!-- [FIX 2026-11-02] dwie grupy: bez serwera / jeden silnik serwerowy (własny adres + gotowe ustawienia znanych serwerów) -->
                 <optgroup label="W przeglądarce — bez serwera">
-                <option value="matcha">Matcha-TTS-PL 🌐 — w przeglądarce (domyślny) lub serwer :9000</option>
+                <option value="phonon">Phonon — 🌐 w przeglądarce (wiele języków) albo :9600</option><!-- [AGENT-EXP] 2026-12-18 Phonon 🌐; 2026-12-27: pierwszy, „zalecany” dopisuje popup.js -->
+                <option value="matcha">Matcha-TTS 🌐 — w przeglądarce (domyślny) lub serwer :9000</option>
                 <option value="sherpa">Sherpa / Piper — pobrane głosy (Języki świata)</option>
                 <!-- [AGENT-EXP] 2026-10-21: 🗣 Web Speech API (jak DubMog Standard) -->
                 <option value="browser">Głos przeglądarki (Google / Microsoft) — darmowy, bez serwera</option>
                 <option value="supertonic">Supertonic 3 (VoxNemesis) — wbudowany, CPU / GPU</option>
+                <option value="kokoro">Kokoro, Kitten, MeloTTS, Africa — 🌐 w przeglądarce (50 języków) albo :9500</option><!-- [AGENT-EXP] 2026-12-26 -->
+                <option value="neutts">NeuTTS Mini 1 PL — :9700 albo 🌐 w przeglądarce</option><!-- [AGENT-EXP] 2026-12-25 NeuTTS -->
                 </optgroup>
-                <optgroup label="Serwer lokalny (WebSocket)">
+                <optgroup label="Tylko z własnym serwerem na komputerze">
                 <option value="server">Serwer lokalny — własny adres</option>
                 <option value="xtts">XTTS v2 (TTS2) — :8000</option>
                 <option value="audio8">Audio8 ONNX INT8 — :9300 (wolny)</option>
                 <option value="f5">Lektor Marek (F5-TTS) — :9400</option>
                 <option value="pocket">Pocket-TTS-PL — :9200</option>
                 <option value="omnivoice">OmniVoice — :9100 (GPU)</option>
-                <option value="kokoro">Kokoro — :9500 (GPU)</option>
-                <option value="phonon">Phonon PL — :9600 albo 🌐 w przeglądarce</option><!-- [AGENT-EXP] 2026-12-18 Phonon 🌐 -->
                 </optgroup>
             </select>
             <div id="srvRow" class="field" style="display:none;">
                 <label class="field-label" for="serverUrlInput">Adres serwera (ws://…)</label>
                 <input type="text" id="serverUrlInput" class="text-input" placeholder="ws://127.0.0.1:9000" spellcheck="false">
             </div>
-            <div class="footnote" id="ttsEngineHint">—</div>
+            <!-- [AGENT-EXP] 2026-12-27: polecenie Phonona dla kogoś, kto nie wie, co wybrać; znika po włączeniu Phonona albo ✕; widać je też na zwiniętej karcie -->
+            <div class="polec" id="polecPhonon" hidden><span>⭐ Nie wiesz, co wybrać? Phonon jest szybki i brzmi jak człowiek.</span><button type="button" class="mini" id="polecWlacz">Włącz</button><button type="button" class="polec-x" id="polecUkryj" title="Nie pokazuj więcej" aria-label="Nie pokazuj więcej">✕</button></div>
+            <div class="footnote" id="ttsEngineHint"></div>
             <!-- [AGENT-EXP] 2026-10-17: głos dla wybranego silnika (przeniesione ze strony Ustawienia) -->
             <!-- [AGENT-EXP] 2026-11-02: lista „Matcha 🌐 — wariant” usunięta — wariant wybiera „Włącz” w „Języki świata” -->
+            <!-- [AGENT-EXP] 2026-12-26: język Phonona + model pobierany z Hugging Face (Phonon w przeglądarce, NeuTTS) -->
+            <div id="phononJezykRow" class="field" style="display:none;">
+                <label class="field-label" for="phononJezyk">Język Phonona (🔑 = potrzebne konto Hugging Face)</label>
+                <select id="phononJezyk" data-noi18n></select>
+            </div>
             <div id="ttsVoiceRow" class="field" style="display:none;">
                 <label class="field-label" id="ttsVoiceLabel" for="ttsVoiceSelect">Głos</label>
                 <select id="ttsVoiceSelect"></select>
                 <input id="ttsVoiceText" class="text-input" type="text" placeholder="default lub ID z voices\" style="display:none;">
+            </div>
+            <div id="modelRow" class="field" style="display:none;">
+                <div class="footnote" id="modelStan" aria-live="polite"></div>
+                <div class="btn-row">
+                    <button class="btn" id="modelPobierz" type="button">⬇ Pobierz model</button>
+                    <button class="btn" id="modelUsun" type="button">🗑 Usuń model z pamięci</button>
+                    <a class="btn" id="modelStrona" target="_blank" rel="noopener">Otwórz stronę modelu</a>
+                </div>
             </div>
             <!-- [VOX] 2026-10-20: Supertonic — sprzęt, jakość i stan silnika -->
             <div id="stRows" class="st-rows" style="display:none;">
@@ -207,12 +229,23 @@
             <label class="check" style="margin-top:0;"><input type="checkbox" id="lektorBarCheck"> Pokazuj na filmie</label>
             <!-- [AGENT-EXP] 2026-11-26: przełącznik panelu 🎤 (lektorPanelOn, jak w Ustawieniach); opis kolorów usunięty na życzenie -->
             <label class="check"><input type="checkbox" id="lektorPanelCheck"> Pokazuj panel „🎤 Lektor — co mówię”</label>
+            <!-- [AGENT-EXP] 2026-12-27: zrównanie z paskiem serwisu — widoczne tylko na Prime Video i Netflixie (popup.js) -->
+            <div id="barOdstepy" style="display:none;">
+                <div class="field">
+                    <label class="field-label" for="barLewy">Odstęp z lewej <span class="pill" id="barLewyVal">0 px</span></label>
+                    <input type="range" id="barLewy" min="0" max="300" step="1" value="0">
+                </div>
+                <div class="field">
+                    <label class="field-label" for="barPrawy">Odstęp z prawej <span class="pill" id="barPrawyVal">0 px</span></label>
+                    <input type="range" id="barPrawy" min="0" max="300" step="1" value="0">
+                </div>
+            </div>
         </div>
 
         <div class="card" data-mod="test">
             <div class="card-head"><b>Test lektora</b><span class="pill" id="testStatus">—</span></div>
             <div class="btn-row">
-                <button id="testBtn" class="btn primary" type="button" title="Odtwarza „To jest test lektora” wybranym silnikiem">▶ Test lektora</button>
+                <button id="testBtn" class="btn primary" type="button" title="Odtwarza krótkie zdanie w języku lektora wybranym silnikiem">▶ Test lektora</button>
                 <button class="btn" type="button" data-open-options>⚙️ Wszystkie opcje</button>
             </div>
             <div class="footnote err pre" id="testDetail" style="display:none;"></div>
@@ -292,17 +325,17 @@
     <section class="pane" data-pane="glosy" role="tabpanel" hidden>
 
         <div class="card" data-mod="wlasnyglos">
-            <div class="card-head"><b>Własny głos (Sherpa/Piper lub Matcha z folderu)</b><!-- [AGENT-EXP] 2026-11-02 --></div>
-            <input type="file" id="customVoiceInput" accept=".onnx,.txt,.json" multiple webkitdirectory style="display:none;">
+            <div class="card-head"><b>Głosy z folderu (wszystkie silniki)</b><!-- [AGENT-EXP] 2026-11-02 --></div>
+            <input type="file" id="customVoiceInput" multiple webkitdirectory style="display:none;">
             <div id="customVoiceList"></div>
-            <button id="customVoiceBtn" class="btn mt" type="button">📂 Wskaż pliki własnego głosu (onnx + txt + json)</button>
+            <button id="customVoiceBtn" class="btn mt" type="button">📂 Wskaż folder z głosami</button>
             <button id="customVoiceDisable" class="btn danger small mt" type="button" style="display:none;">✕ Wyłącz własny głos</button><!-- [AGENT-EXP] 2026-10-24 -->
             <div class="footnote warn" id="customVoiceStatus">—</div>
         </div>
 
         <div class="card" data-mod="jezyki">
             <div class="card-head"><b>🌐 Języki świata — pobieranie głosów</b></div>
-            <input type="text" id="langSearch" class="text-input" placeholder="Szukaj języka (np. niemiecki, arabski, EN)…">
+            <input type="text" id="langSearch" class="text-input" placeholder="Szukaj języka (np. niemiecki, arabski, EN)…"><!-- puste = głosy w języku lektora -->
             <div class="btn-row">
                 <select id="langRegionFilter">
                     <option value="all">Wszystkie regiony</option>
@@ -313,6 +346,7 @@
                     <option value="piper">Tylko Piper</option>
                     <option value="coqui">Tylko Coqui (jakość!)</option>
                     <option value="matcha">Tylko Matcha 🌐 (w przeglądarce)</option><!-- [AGENT-EXP] 2026-10-24 -->
+                    <option value="kokoro">Tylko Kokoro, Kitten, MeloTTS, Africa 🌐</option><!-- [AGENT-EXP] 2026-12-26 -->
                     <option value="supertonic">Tylko Supertonic 🌐 (w przeglądarce)</option><!-- [AGENT-EXP] 2026-10-24 -->
                 </select>
             </div>
@@ -336,9 +370,9 @@
             <label class="check"><input type="checkbox" id="czSentence"> Wyciszaj całe zdanie z przekleństwem</label>
             <!-- [FIX 2026-11-16] kto ma pierwszeństwo: pobrane napisy / plik+live / live (ekran) -->
             <select id="cenzorPriority" class="mt" title="Skąd brać napisy — dla cenzora (wyciszanie dźwięku filmu) i lektora: pobrane napisy czy napisy z ekranu (live, np. Immersive Translate)">
-                <option value="file">Priorytet: pobrane napisy (lektor + cenzor; live po końcu pliku)</option>
-                <option value="hybrid">Priorytet: plik + live 30 s przed końcem pliku</option>
-                <option value="live">Priorytet: napisy z ekranu (lektor + cenzor, plik pomijany)</option>
+                <option value="file">Najpierw pobrane napisy (zalecane)</option>
+                <option value="hybrid">Pobrane, a 30 s przed końcem także z ekranu</option>
+                <option value="live">Najpierw napisy z ekranu</option>
             </select>
             <input type="text" id="censorCustomWords" class="text-input mt" placeholder="Własne słowa po przecinku; -słowo = wyjątek…">
             <div class="footnote warn" id="censorStatus">—</div>
@@ -354,12 +388,12 @@
         <div class="card" data-mod="cenzorCzasy">
             <div class="card-head"><b>⏱ Czasy ciszy cenzora</b></div>
             <div class="field">
-                <label class="field-label" for="czBuffer">Wstecz <span class="pill" id="czBufferVal">500 ms</span></label>
-                <input type="range" id="czBuffer" min="0" max="3000" step="50" value="500">
+                <label class="field-label" for="czBuffer">Wstecz <span class="pill" id="czBufferVal">400 ms</span></label>
+                <input type="range" id="czBuffer" min="0" max="3000" step="50" value="400">
             </div>
             <div class="field">
-                <label class="field-label" for="czHold">Przód <span class="pill" id="czHoldVal">100 ms</span></label>
-                <input type="range" id="czHold" min="0" max="2000" step="50" value="100">
+                <label class="field-label" for="czHold">Przód <span class="pill" id="czHoldVal">200 ms</span></label>
+                <input type="range" id="czHold" min="0" max="2000" step="50" value="200">
             </div>
             <div class="field">
                 <label class="field-label" for="czRate">Tempo tekstu <span class="pill" id="czRateVal">0,60×</span></label>
@@ -436,12 +470,12 @@
             <div id="lowcaItems" class="mini-list" style="display:none;"></div>
             <!-- [FIX 2026-11-22] Łowca od pierwszej milisekundy strony (jednorazowe przeładowanie) — gdy zwykłe szukanie nic nie dało -->
             <button id="lowcaFreshBtn" class="btn small mt" type="button" style="display:none;">↻ Szukaj od startu strony (przeładuje kartę)</button>
-            <label class="check"><input type="checkbox" id="lowcaGuiCheck"> Pokazuj przycisk CC Łowcy na stronach www</label>
+            <label class="check"><input type="checkbox" id="lowcaGuiCheck"> Pokazuj przycisk CC na filmach (Łowca i czytanie z obrazu)</label>
         </div>
 
         <div class="card" data-mod="ait">
-            <div class="card-head"><b>🤖 AI Subtitle Translator</b></div>
-            <button id="aitOpenBtn" class="btn" type="button">🤖 Otwórz AI Subtitle Translator (ustawienia)</button>
+            <div class="card-head"><b>🤖 Tłumacz napisów</b></div>
+            <button id="aitOpenBtn" class="btn" type="button">🤖 Otwórz tłumacza napisów (ustawienia)</button>
         </div>
     </section>
 

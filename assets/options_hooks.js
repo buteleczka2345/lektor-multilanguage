@@ -8,15 +8,14 @@
     if (window.__LivedubOpts) return;
 
     var DEF = {
-        singleTabMode: true,          // tylko jedna karta naraz (audio focus)
+        singleTabMode: true,          // tylko jedna karta naraz (pilnuje background.js: jednaKarta)
         autoMuteHidden: true,         // wyciszaj kartę w tle
-        pauseVideoWithLektor: false,  // pauzuj film razem z lektorem
         readToEnd: false,             // [AGENT-EXP] 2026-10-22: lektor czyta zawsze do końca (bez pomijania, pauza dokańcza zdanie)
-        detectYTPolish: true,         // wyłącz przy polskim dubbingu
-        detectYTPolishChannel: true,  // wyłącz na polskich kanałach/filmach
+        detectYTPolish: true,         // wyłącz przy dubbingu w języku lektora
+        detectYTPolishChannel: true,  // wyłącz na filmach w języku lektora
         soundCuesFilter: true,        // pomijaj (wiatr), [muzyka], ♪
         extTrOn: false,             // EXT-TRANSLATE: eksperymentalne tłumaczenie sieciowe (domyślnie WYŁ.)
-        extTrEngine: 'rotacja',     // 'rotacja' | 'google' | 'gtab' | 'bing' | 'deepl'
+        extTrEngine: 'rotacja',     // 'rotacja' | 'google' | 'gtab' | 'bing'
         autoSubsOn: true,           // [FIX 2026-11-16] auto-pobieranie całych napisów (iQIYI, WeTV, Viki, Bilibili) — domyślnie WŁ.
         extTrChunk: 'mieszane',     // '100' | '300' | '400' | 'mieszane'
         extTrInterval: '30s',       // '20s' | '30s' | '1min' | '2min' | '3min' | '4min' | '5min'   [AGENT-EXP] 2026-10-17
@@ -25,7 +24,9 @@
         extTrMicrosoftBatch: false, // Microsoft/Bing: czysta tablica + limit 7 żąd./1250 ms (styl Immersive)
         extTrContext: true,         // [AGENT-EXP] 2026-10-17: tłumacz dostaje kwestie blokami do pauzy w mowie (kontekst)
         extTrJoinSentences: true,   // [AGENT-EXP] 2026-10-15: całe zdania do tłumacza (skrypty czytają też chrome.storage same)
-        extTrNonEnCloud: true,      // [AGENT-EXP] 2026-10-15: „lokalny” — angielski Translatorem Chrome, inne języki Bingiem
+        extTrOnlyEnLocal: false,    // [AGENT-EXP] 2026-12-27: „lokalny” — Translatorem Chrome tylko angielski (WYŁ. = każdy język z pobranym pakietem)
+        extTrOtherEngine: 'bing',   // [AGENT-EXP] 2026-12-21: kto tłumaczy języki, których nie tłumaczy Chrome: 'bing' | 'google' | 'gtab' | 'rotacja'
+        lektorLang: 'pl',           // [AGENT-EXP] 2026-12-26: 🌍 język lektora (tłumaczenie, głos, cenzor)
         ytTlangPl: true,            // [AGENT-EXP] 2026-10-21: YouTube — najpierw polska wersja od YouTube (tlang=pl, jak Live Dubbing)
         // [AGENT-EXP] silnik AI (OpenAI-compatible) — CometAPI domyślnie, z.ai przez zmianę URL
         aiOn: false,
@@ -46,11 +47,23 @@
     var listeners = [];
     var sleepCbs = [], lastAsleep = false;   // [FIX 2026-11-02] onSleep — patrz checkSleep()
 
-    function fire() { listeners.forEach(function (f) { try { f(o); } catch (e) {} }); checkSleep(); }
+    // [AGENT-EXP] 2026-12-27: „Zatrzymaj tłumaczenie razem z lektorem” na każdej stronie: póki lektor jest wyłączony, pętle tłumaczenia
+    // czekają na trWolno(), a po włączeniu idą dalej od bieżącego miejsca filmu.
+    var lektorWl = true, trStop = false, trCzeka = [], trCbs = [];
+    function trSprawdz() {
+        var s = !!o.extTrStopWithLektor && !lektorWl;
+        if (s === trStop) return;
+        trStop = s;
+        trCbs.forEach(function (f) { try { f(s); } catch (e) {} });
+        if (!s) trCzeka.splice(0).forEach(function (f) { f(); });
+    }
+
+    function fire() { trSprawdz(); listeners.forEach(function (f) { try { f(o); } catch (e) {} }); checkSleep(); }
 
     try {
-        chrome.storage.local.get(KEYS, function (r) {
+        chrome.storage.local.get(KEYS.concat('enabled'), function (r) {
             r = r || {};
+            lektorWl = r.enabled === undefined || !!r.enabled;
             KEYS.forEach(function (k) { if (r[k] !== undefined) o[k] = r[k]; });
             fire();
         });
@@ -58,7 +71,10 @@
             if (area !== 'local') return;
             var any = false;
             KEYS.forEach(function (k) { if (ch[k] !== undefined) { o[k] = ch[k].newValue === undefined ? DEF[k] : ch[k].newValue; any = true; } });
-            if (any) fire();
+            if (ch.enabled) lektorWl = ch.enabled.newValue === undefined || !!ch.enabled.newValue;
+            if (any) fire(); else if (ch.enabled) trSprawdz();
+            // [AGENT-EXP] 2026-12-26: inny język = przerwij tłumaczenia i wczytaj napisy od nowa (jak uśpienie i pobudka na liście domen)
+            if (ch.lektorLang && !lastAsleep) [true, false].forEach(function (a) { sleepCbs.forEach(function (f) { try { f(a); } catch (e) {} }); });
         });
     } catch (e) {}
 
@@ -112,6 +128,9 @@
         domainState: domainState,
         onSleep: function (f) { sleepCbs.push(f); },   // f(true) = uśpij lektora, f(false) = obudź (stan z popupu)
         customSelectors: customSelectors,
+        trStoi: function () { return trStop; },
+        trWolno: function () { return trStop ? new Promise(function (r) { trCzeka.push(r); }) : Promise.resolve(); },
+        onTr: function (f) { trCbs.push(f); },   // f(true) = tłumaczenie stoi, f(false) = może ruszyć
         onChange: function (f) { listeners.push(f); try { f(o); } catch (e) {} }
     };
 
@@ -415,7 +434,7 @@
         }, CAP);
         on('scroll', function () { if (pick) pickRender(); }, { capture: true, passive: true });
         on('resize', function () { if (pick) pickRender(); }, { passive: true });
-        p.timer = setTimeout(stopPick, 180000);   // bezpiecznik: 3 min bez wyboru — koniec wskazywania
+        p.timer = setTimeout(function () { pickFinish(false); }, 180000);   // bezpiecznik: 3 min bez wyboru — koniec wskazywania (z wiadomością, jak Esc)
         pick = p;
     }
 
@@ -433,7 +452,7 @@
             if (msg.action === 'KREATOR_TEST') {
                 var nodes = [];
                 try { nodes = Array.prototype.slice.call(document.querySelectorAll(msg.selector)); } catch (e) { if (isTop) sendResponse({ ok: false, error: 'Błędny selektor', host: host() }); return; }
-                var samples = nodes.slice(0, 3).map(function (n) { return String(n.innerText || n.textContent || '').trim().slice(0, 100); });
+                var samples = nodes.slice(0, 3).map(function (n) { return txt(n).slice(0, 100); });
                 nodes.slice(0, 10).forEach(flash);   // [FIX 2026-11-02] podświetl wszystkie trafienia, nie tylko pierwsze
                 if (nodes.length || isTop) {
                     var reply = function () { sendResponse({ ok: true, count: nodes.length, samples: samples, host: host() }); };
@@ -443,16 +462,28 @@
                 return;
             }
             if (msg.action === 'KREATOR_FIND') {
-                var needle = String(msg.text || '').toLowerCase();
+                // [AGENT-EXP] 2026-12-27: tekst bez odstępów — znajdzie też zdanie rozbite na linie; bez skryptów; widoczne miejsca pierwsze;
+                // wynik obejmuje cały napis (jak ramka 🎯), nie jedną linię
+                var scisnij = function (t) { return String(t || '').toLowerCase().replace(/\s+/g, ''); };
+                var needle = scisnij(msg.text);
                 if (!needle) { if (isTop) sendResponse({ ok: true, results: [], host: host() }); return; }
+                var trafione = [];
+                (function szukaj(el) {
+                    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|TITLE)$/.test(el.tagName) || (el.closest && el.closest('[data-lektor-pick], [data-lektor-ui], [data-lektor-ocr], [id^="lektor-"], [id^="livedub-"]'))) return;
+                    if (el.shadowRoot) Array.prototype.forEach.call(el.shadowRoot.children, szukaj);
+                    if (scisnij(el.textContent).indexOf(needle) === -1) { if (!el.shadowRoot) Array.prototype.forEach.call(el.querySelectorAll('*'), function (x) { if (x.shadowRoot) Array.prototype.forEach.call(x.shadowRoot.children, szukaj); }); return; }
+                    var przed = trafione.length;
+                    Array.prototype.forEach.call(el.children, szukaj);
+                    if (trafione.length === przed && el !== document.body) trafione.push(el);
+                })(document.body || document.documentElement);
+                trafione.sort(function (a, b) { return (visibleRect(b) ? 1 : 0) - (visibleRect(a) ? 1 : 0); });
                 var found = [];
-                var all = document.querySelectorAll('body *');
-                for (var i = 0; i < all.length && found.length < 6; i++) {
-                    var n = all[i];
-                    var own = Array.prototype.filter.call(n.childNodes, function (c) { return c.nodeType === 3; }).map(function (c) { return c.nodeValue; }).join(' ').toLowerCase();
-                    if (own.indexOf(needle) !== -1) found.push({ selector: buildSelector(n), tag: n.tagName.toLowerCase(), id: n.id || '', cls: typeof n.className === 'string' ? n.className : '', text: own.trim().slice(0, 80) });   // [FIX 2026-11-02] selektor zawężony jak przy wskazywaniu
-                    if (found.length === 1 && own.indexOf(needle) !== -1) flash(n);
-                }
+                trafione.forEach(function (n) {
+                    var lan = chainFor(n), caly = lan[autoLevel(lan)] || n, sel = buildSelector(caly);
+                    if (found.length >= 6 || found.some(function (f) { return f.selector === sel; })) return;
+                    if (!found.length) flash(caly);
+                    found.push({ selector: sel, text: txt(caly).slice(0, 80) });
+                });
                 if (found.length || isTop) {
                     var rep = function () { sendResponse({ ok: true, results: found, host: host() }); };
                     if (found.length) rep(); else setTimeout(rep, 400);

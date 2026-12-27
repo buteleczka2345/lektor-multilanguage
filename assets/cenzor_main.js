@@ -65,6 +65,7 @@
         cenzorPreview: false, // [FIX 2026-11-21] podgląd napisów z pliku na ekranie
         cenzorTailFix: true,  // [FIX 2026-11-21] „napis wisi dłużej niż mowa” — cisza obejmuje oba położenia słowa
         cenzorSentence: false, // [AGENT-EXP] 2026-11-28: cisza na CAŁE zdanie z przekleństwem (+ Wstecz/Przód)
+        lang: 'pl',           // [AGENT-EXP] 2026-12-26: język lektora
         words: '',            // [FIX 2026-11-02] wspólne własne słowa cenzora (censorCustomWords)
         censorEnabled: true,  // [AGENT-EXP] 2026-11-17: cenzura mowy lektora (checkbox w popupie) — decyduje też o kreskach w napisach
         censorMode: 'remove', // [AGENT-EXP] 2026-11-17: 'remove' | 'beep' | 'replace' | 'dashes' (dashes = ---------- w napisach na ekranie)
@@ -120,6 +121,14 @@
         opt.cenzorYtPl = true;
         opt.selectors = Array.isArray(o.selectors) ? o.selectors.filter(function (s) { return typeof s === 'string' && s.trim(); }) : [];
         opt.subSource = (o.subSource === 'immersive' || o.subSource === 'native') ? o.subSource : 'both';   // [AGENT-EXP] 2026-11-14
+        var nl = o.lektorLang || opt.lang;
+        if (nl !== opt.lang) {   // [AGENT-EXP] 2026-12-26: inny język = napisy i lista słów od nowa
+            opt.lang = nl;
+            cuesByVid.clear(); ytLang.clear(); autoTried.clear(); ytAsr.clear(); slowaTried.clear();
+            nfStore.forEach(function (e) { e.file = null; e.fileLang = ''; });
+            nfFetched.clear();
+            cues = []; cueMode = false;
+        }
         buildRegex();
         windows = []; plannedFor = -1;
         liveWins = []; liveSeen = new Set(); lastSubs = { nat: '', tr: '' }; natChangedAt = -1;   // [AGENT-EXP] 2026-10-20
@@ -146,7 +155,10 @@
         return cuesByVidSet(k, list);
     };
     var ytLang = new Map();     // YouTube: język napisów, z których wyciszamy (vid -> 'pl', 'en'…)
-    function isPl(l) { return /^pl/i.test(String(l || '')); }
+    // [AGENT-EXP] 2026-12-26: „Pl” w nazwach = język lektora (opt.lang), domyślnie polski
+    function baza(l) { try { l = new Intl.Locale(String(l || '').replace(/_/g, '-')).language || ''; } catch (e) { return ''; } return { nb: 'no', nn: 'no', tl: 'fil' }[l] || l; }
+    function isPl(l) { var b = baza(l); return !!b && b === baza(opt.lang); }
+    function ytKod() { return { he: 'iw', zh: 'zh-Hans' }[opt.lang] || opt.lang; }   // kod dla tlang YouTube
     var cues = [];
     var cueMode = false;
     var lastTrackInfo = '';
@@ -267,6 +279,68 @@
         return [];
     }
 
+    var ytAsr = new Map(), ytAt = 0;   // vid → automatyczne napisy (czasy słów); kiedy przyszły ostatnie napisy
+    // Dopisuje kwestiom z ręcznych napisów czasy słów z automatycznych (c.segs). Słowa parujemy w kolejności (najdłuższy wspólny
+    // ciąg) w oknie ±2 s; „[ __ ]” = ukryte przekleństwo. Niesparowane słowa rozkładamy między sparowanymi. Gdy pasuje mniej niż
+    // połowa słów, kwestia zostaje bez czasów i miejsce słowa szacuje zwykły model.
+    function czasySlow(list, auto) {
+        var W = [], lo = 0;
+        auto.forEach(function (c) {
+            (c.segs || []).forEach(function (g, i) {
+                var x = c.text.slice(g.off, i + 1 < c.segs.length ? c.segs[i + 1].off : undefined);
+                if (ZNAK_RE.test(x)) {   // kawałek z wielu znaków: czas rozkładamy na znaki
+                    var kon = g.t + cueUnits(x) * TAIL_P20_DEF * 1.11, nast = i + 1 < c.segs.length ? c.segs[i + 1].t : kon;
+                    calculateWordTimings(x, g.t, Math.max(g.t + 0.05, Math.min(nast, kon))).forEach(function (y) { if (cleanW(y.word)) W.push({ t: y.start, w: cleanW(y.word), kr: false }); });
+                    return;
+                }
+                W.push({ t: g.t, w: cleanW(x.trim()), kr: /\[\s*_{2,}\s*\]/.test(x) });
+            });
+        });
+        W.sort(function (a, b) { return a.t - b.t; });
+        list.forEach(function (c) {
+            var T = [], re = tokenRe(c.text), m, i, j;
+            while ((m = re.exec(c.text))) if (/[\p{L}\p{N}]/u.test(m[0])) T.push({ off: m.index, end: m.index + m[0].length, w: cleanW(m[0]) });
+            while (lo < W.length && W[lo].t < c.start - 2) lo++;
+            var hi = lo;
+            while (hi < W.length && W[hi].t < c.end + 2) hi++;
+            var A = W.slice(lo, hi), n = T.length, k = A.length;
+            if (!n || !k) return;
+            findMatches(c.text).forEach(function (f) { T.forEach(function (x) { if (x.off < f.index + f.word.length && x.end > f.index) x.zle = true; }); });
+            var pkt = function (x, a) {
+                if (a.kr) return x.zle ? 3 : 0;
+                if (x.w === a.w) return x.w.length > 2 ? 3 : 1;
+                return x.w.length > 3 && x.w.slice(0, 4) === a.w.slice(0, 4) ? 2 : 0;   // inna końcówka
+            };
+            var D = [];
+            for (i = n; i >= 0; i--) {
+                D[i] = new Array(k + 1).fill(0);
+                for (j = k - 1; i < n && j >= 0; j--) {
+                    var p = pkt(T[i], A[j]);
+                    D[i][j] = Math.max(D[i + 1][j], D[i][j + 1], p ? p + D[i + 1][j + 1] : 0);
+                }
+            }
+            var ile = 0;
+            for (i = 0, j = 0; i < n && j < k;) {
+                var q = pkt(T[i], A[j]);
+                if (q && D[i][j] === q + D[i + 1][j + 1]) { T[i++].t = A[j++].t; ile++; }
+                else if (D[i][j] === D[i + 1][j]) i++;
+                else j++;
+            }
+            if (ile * 2 < n) return;
+            var tempo = TAIL_P20_DEF * 1.11, a = 0;   // s na jednostkę tekstu, jak w tailAltTimes
+            while (T[a].t === undefined) a++;
+            if (a) T[0].t = Math.max(Math.min(c.start, T[a].t), T[a].t - cueUnits(c.text.slice(0, T[a].off)) * tempo);
+            for (i = 0; i < n; i = j) {
+                for (j = i + 1; j < n && T[j].t === undefined;) j++;
+                var kaw = c.text.slice(T[i].off, j < n ? T[j].off : undefined);
+                calculateWordTimings(kaw, T[i].t, j < n ? T[j].t : T[i].t + cueUnits(kaw) * tempo).filter(function (x) { return /[\p{L}\p{N}]/u.test(x.word); })
+                    .forEach(function (x, y) { if (y) T[i + y].t = x.start; });
+            }
+            for (i = 1; i < n; i++) if (!(T[i].t >= T[i - 1].t)) T[i].t = T[i - 1].t;
+            c.segs = T.map(function (x) { return { off: x.off, t: x.t }; });
+        });
+    }
+
     function onTimedtext(url, body) {
         var list;
         try { list = parseTimedtext(body); } catch (e) { list = []; }
@@ -280,11 +354,18 @@
         // Bez tej opcji — jak dawniej: auto-tłumaczenie YouTube (tlang) nie nadpisuje oryginału.
         if (opt.cenzorYtPl) { if (isPl(ytLang.get(vid)) && !isPl(lang)) return; }
         else if (tl && cuesByVid.has(vid)) return;
+        // [AGENT-EXP] 2026-12-27: automatyczne napisy mają czas każdego słowa, ręczne mają dobry tekst — łączymy jedno z drugim
+        var asr = !tl && paramOf(url, 'kind') === 'asr' && isPl(lang), reczne = asr && isPl(ytLang.get(vid)) && cuesByVid.get(vid);
+        if (asr) { ytAsr.set(vid, list); while (ytAsr.size > 20) ytAsr.delete(ytAsr.keys().next().value); }
+        if (reczne && !reczne.__asr) list = reczne;
+        else list.__asr = asr;
+        if (!list.__asr && isPl(lang) && ytAsr.has(vid)) czasySlow(list, ytAsr.get(vid));
         cuesByVid.delete(vid);
         cuesByVid.set(vid, list);
         ytLang.set(vid, lang);
         while (cuesByVid.size > 20) { var old = cuesByVid.keys().next().value; cuesByVid.delete(old); ytLang.delete(old); }
-        lastTrackInfo = (lang || '?') + (tl ? ' (tłumaczenie YouTube)' : paramOf(url, 'kind') === 'asr' ? ' (auto)' : '')
+        ytAt = Date.now();
+        lastTrackInfo = (lang || '?') + (tl ? ' (tłumaczenie YouTube)' : list.__asr ? ' (auto)' : '')
             + ', ' + list.length + ' kwestii' + (list.some(function (c) { return c.segs; }) ? ', czasy słów' : '');
         if (vid === currentVid()) useCuesFor(vid);
     }
@@ -398,7 +479,9 @@
         // [AGENT-EXP] 2026-11-26: Netflix — to, co CZYTA lektor, zawsze wygrywa ze starym plikiem/partiami w pamięci
         // cenzora (wcześniej dłuższy stary plik wygrywał po rozpiętości i cenzor ciął według innych napisów).
         var lektorWins = !!ext && IS_NF && extCues.key === 'lektor-netflix';
-        cues = (ext && (lektorWins || betterThanCues(ext, own))) ? ext : own;
+        // [AGENT-EXP] 2026-12-27: prawdziwe czasy słów są warte więcej niż większa liczba kwestii
+        var slowa = isPl(ytLang.get(vid)) && own.some(function (c) { return c.segs; }) && spanOf(own) >= spanOf(ext) * 0.95;
+        cues = (ext && (lektorWins || (!slowa && betterThanCues(ext, own)))) ? ext : own;
         if (cues === ext) lastTrackInfo = extCues.info;
         cuesDur = (cues === ext && extCues.dur) ? extCues.dur : ((cues.__dur) || videoDur());   // [FIX 2026-11-25] do jakiego filmu należy lista
         cueMode = cues.length > 0;
@@ -529,7 +612,7 @@
     function nfLang(t) { return String((t && (t.language || t.bcp47)) || '').toLowerCase().split('-')[0]; }
 
     function nfPickTrack(tracks, lang) {
-        var ok = tracks.filter(function (t) { return t && !t.isNoneTrack && !t.isForcedNarrative && nfLang(t) === lang && nfTrackUrl(t); });
+        var ok = tracks.filter(function (t) { return t && !t.isNoneTrack && !t.isForcedNarrative && baza(nfLang(t)) === baza(lang) && nfTrackUrl(t); });
         return ok.filter(function (t) { return t.trackType === 'PRIMARY' || t.rawTrackType === 'subtitles'; })[0] || ok[0] || null;
     }
 
@@ -656,7 +739,7 @@
 
     function nfMaybeFetch() {
         if (!IS_NF || !opt.cenzorOn || opt.cenzorNfPl === false || !curVid) return;
-        if (nfTracks.has(curVid)) nfFetchFile(curVid, 'pl');
+        if (nfTracks.has(curVid)) nfFetchFile(curVid, opt.lang);
         if (!(cuesByVid.get(curVid) || []).length) nfAdoptEarly(curVid);    // [FIX 2026-11-21]
         if (!(cuesByVid.get(curVid) || []).length) nfScanResources(curVid);   // [AGENT-EXP] 2026-11-17
     }
@@ -686,7 +769,7 @@
                             var vid = String(o.movieId);
                             nfTracks.set(vid, o.timedtexttracks);
                             while (nfTracks.size > 20) nfTracks.delete(nfTracks.keys().next().value);
-                            var hasPl = !!nfPickTrack(o.timedtexttracks, 'pl');
+                            var hasPl = !!nfPickTrack(o.timedtexttracks, opt.lang);
                             nfDiag('manifest ' + vid + ': ' + o.timedtexttracks.length + ' ścieżek, polski plik: ' + (hasPl ? 'jest' : 'BRAK adresu') + (vid === curVid ? '' : ' (teraz gra ' + curVid + ')'));
                             return;
                         }
@@ -913,7 +996,7 @@
 
     function hboRank(t) {   // 0 = najlepsza ścieżka (polskie napisy), im wyżej, tym gorsza
         var l = String((t && t.lang) || '').split('-')[0];
-        var base = l === 'pl' ? 0 : (l === 'en' ? 20 : (l ? 40 : 50));
+        var base = isPl(l) ? 0 : (l === 'en' ? 20 : (l ? 40 : 50));
         var r = String((t && t.role) || '');
         var rr = r === 'subtitle' ? 0 : r === 'caption' ? 2 : r === 'sdh' ? 3 : 4;
         return base + rr;
@@ -1285,19 +1368,57 @@
         if (man || pl[0]) return { track: man || pl[0], tlang: '' };
         var base = pickTrack(tracks, audioLang);
         if (!base) return null;
-        return { track: base, tlang: base.isTranslatable === false ? '' : 'pl' };
+        return { track: base, tlang: base.isTranslatable === false ? '' : ytKod() };
     }
 
     function pickTrack(tracks, audioLang) {
         var lang = String(audioLang || '').toLowerCase().split('-')[0];
         var is = function (t, l) { return String(t.languageCode || '').toLowerCase().split('-')[0] === l; };
-        var langs = [lang, 'pl', 'en'].filter(Boolean);
+        var langs = [lang, opt.lang, 'en'].filter(Boolean);
         for (var i = 0; i < langs.length; i++) {
             var l = langs[i], hit = tracks.filter(function (t) { return is(t, l); });
             var man = hit.filter(function (t) { return t.kind !== 'asr'; })[0];
             if (man || hit[0]) return man || hit[0];
         }
         return tracks.filter(function (t) { return t.kind !== 'asr'; })[0] || tracks[0] || null;
+    }
+
+    // Odtwarzacz sam pobiera wskazaną ścieżkę (odpowiedź łapie onTimedtext), potem wraca wybór użytkownika.
+    async function przezOdtwarzacz(track, tlang, got) {
+        var player = document.getElementById('movie_player');
+        if (!player || typeof player.setOption !== 'function') return;
+        var prev = null;
+        try { prev = player.getOption && player.getOption('captions', 'track'); } catch (e) {}
+        try {
+            if (player.loadModule) player.loadModule('captions');
+            await sleep(300);
+            // includeAsr: bez tego lista pomija automatyczne napisy, gdy film ma też ręczne
+            var list = (player.getOption && player.getOption('captions', 'tracklist', { includeAsr: true })) || [];
+            var target = list.filter(function (x) { return x.languageCode === track.languageCode && (x.kind || '') === (track.kind || ''); })[0]
+                || { languageCode: track.languageCode, kind: track.kind || '' };
+            if (tlang) target = Object.assign({}, target, { translationLanguage: { languageCode: tlang, languageName: opt.lang === 'pl' ? 'Polski' : tlang } });
+            player.setOption('captions', 'track', target);
+        } catch (e) {}
+        for (var i = 0; i < 30 && !got(); i++) await sleep(200);
+        try {
+            if (prev && prev.languageCode) player.setOption('captions', 'track', prev);
+            else if (player.unloadModule) player.unloadModule('captions');
+        } catch (e) {}
+    }
+
+    // [AGENT-EXP] 2026-12-27: film ma ręczne napisy → raz dobierz automatyczne, dla czasów słów. Tylko gdy jest co wyciszać i 3 s
+    // po napisach (lektor pobiera je w ten sam sposób). Przy „Najpierw napisy z ekranu” nie: lektor przeczytałby je na głos.
+    var slowaTried = new Set();
+    function dobierzCzasy(vid) {
+        var own = cuesByVid.get(vid);
+        if (!IS_YT || !own || own.__asr || !windows.length || slowaTried.has(vid) || ytAsr.has(vid) || opt.cenzorPriority === 'live') return;
+        if (Date.now() - Math.max(ytAt, vidSince + 1000) < 3000) return;
+        slowaTried.add(vid);
+        var pr = playerResponse(), r = pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer;
+        var track = ((r && r.captionTracks) || []).filter(function (t) { return t.kind === 'asr' && isPl(t.languageCode); })[0];
+        if (!track || pr.videoDetails.videoId !== vid) return;
+        autoBusy = true;
+        przezOdtwarzacz(track, '', function () { return ytAsr.has(vid); }).catch(function () {}).then(function () { autoBusy = false; });
     }
 
     async function autoLoad(vid) {
@@ -1314,7 +1435,7 @@
             var track = sel && sel.track;
             if (!track) return;
             // przy cenzorYtPl czekamy na POLSKIE napisy (te z odtwarzacza w innym języku się nie liczą)
-            var wantPl = opt.cenzorYtPl && (sel.tlang === 'pl' || isPl(track.languageCode));
+            var wantPl = opt.cenzorYtPl && (isPl(sel.tlang) || isPl(track.languageCode));
             var got = wantPl ? function () { return isPl(ytLang.get(vid)); } : function () { return cuesByVid.has(vid); };
             try {
                 var u = new URL(track.baseUrl, location.origin);
@@ -1324,57 +1445,15 @@
                 if (t && t.trim()) onTimedtext(u.toString(), t);
             } catch (e) {}
             if (got()) return;
-            var player = document.getElementById('movie_player');
-            if (!player || typeof player.setOption !== 'function') return;
-            var prev = null;
-            try { prev = player.getOption && player.getOption('captions', 'track'); } catch (e) {}
-            try {
-                if (player.loadModule) player.loadModule('captions');
-                await sleep(300);
-                var list = (player.getOption && player.getOption('captions', 'tracklist')) || [];
-                var target = list.filter(function (x) { return x.languageCode === track.languageCode && (x.kind || '') === (track.kind || ''); })[0]
-                    || { languageCode: track.languageCode };
-                if (sel.tlang) target = Object.assign({}, target, { translationLanguage: { languageCode: sel.tlang, languageName: 'Polski' } });
-                player.setOption('captions', 'track', target);
-            } catch (e) {}
-            for (var i = 0; i < 30 && !got(); i++) await sleep(200);
-            try {
-                if (prev && prev.languageCode) player.setOption('captions', 'track', prev);
-                else if (player.unloadModule) player.unloadModule('captions');
-            } catch (e) {}
+            await przezOdtwarzacz(track, sel.tlang, got);
         } finally { autoBusy = false; }
-    }
-
-    // [FIX] Prime Video: pobieranie całych napisów (cenzorOn) — skanuje kontener .atvwebplayersdk-captions-text
-    // i inne selektory napisów PV, dodaje je do cuesByVid tak jak onTimedtext robi to dla YouTube.
-    function pvMaybeFetch() {
-        if (!IS_PV || !opt.cenzorOn || autoBusy || !curVid) return;
-        if (cueMode || cuesByVid.has(curVid)) return;
-        if (autoTried.has(curVid)) return;
-        autoTried.add(curVid); autoBusy = true;
-        setTimeout(function () { autoBusy = false; }, 800);
-        var v = mainVideo();
-        if (!v) return;
-        var t = v.currentTime;
-        var parts = readSels(['.atvwebplayersdk-captions-text', '.avp-captions', '.prime-captions'], null);
-        var flat = flatOf(parts);
-        if (flat && flat.trim()) {
-            var list = [];
-            list.push({ text: flat, start: t, end: t + 3 });
-            cuesByVid.set(curVid, list);
-            useCuesFor(curVid);
-        }
     }
 
     function maybeAutoLoad() {
         if (!opt.cenzorOn || autoBusy || !curVid || isShorts() || isAd()) return;
-        if (cueMode && (!opt.cenzorYtPl || isPl(ytLang.get(curVid)))) return;   // napisy już są (przy cenzorYtPl: polskie)
-        if (IS_YT) {
-            if (autoTried.has(curVid) || Date.now() - vidSince < 4000) return;
-            autoLoad(curVid).catch(function () { autoBusy = false; });
-        } else if (IS_PV) {
-            pvMaybeFetch();
-        }
+        if (cueMode && (!opt.cenzorYtPl || isPl(ytLang.get(curVid)))) return dobierzCzasy(curVid);   // napisy już są (przy cenzorYtPl: polskie)
+        if (!IS_YT || autoTried.has(curVid) || Date.now() - vidSince < 4000) return;
+        autoLoad(curVid).catch(function () { autoBusy = false; });
     }
 
     /* ---------------- lista słów ---------------- */
@@ -1390,7 +1469,7 @@
     function buildRegex() {
         var e = engine();
         if (!e) { wordRegex = null; return; }
-        if (wordsApplied !== opt.words) { e.applySettings({ censorCustomWords: opt.words }); wordsApplied = opt.words; }
+        if (wordsApplied !== opt.lang + '|' + opt.words) { e.applySettings({ lektorLang: opt.lang, censorCustomWords: opt.words }); wordsApplied = opt.lang + '|' + opt.words; }
         wordRegex = true;
     }
 
@@ -1412,7 +1491,7 @@
     function findMatches(flat) {
         var out = [], m, e = engine();
         if (e && e.findMatches) {
-            if (!wordRegex || wordsApplied !== opt.words) buildRegex();
+            buildRegex();
             e.findMatches(flat).forEach(function (x) { narrowPhrase(x).forEach(function (y) { out.push(y); }); });
         }
         if (opt.cenzorAsrTag) {
@@ -1424,8 +1503,19 @@
 
     /* ---------------- model czasu słowa (z Netflix Cenzor 4.5.2) ---------------- */
 
+    // [AGENT-EXP] 2026-12-27: japoński, chiński, tajski, laotański, khmerski i birmański piszą bez spacji — „słowem” do liczenia czasu jest tam znak (z dopisaną
+    // interpunkcją). Wcześniej cała linijka była jednym słowem i cisza padała na jej początku. Inne pisma: po spacjach, jak dotąd.
+    var ZNAK = '\\u0E00-\\u0EFF\\u1000-\\u1049\\u1050-\\u109F\\u1780-\\u17D3\\u17DB-\\u17FF\\u3040-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF', ZNAK_RE = new RegExp('[' + ZNAK + ']');
+    function tokenRe(t) { return ZNAK_RE.test(t) ? new RegExp('[' + ZNAK + ']\\p{M}*[^\\p{L}\\p{N}\\s]*|[^\\s' + ZNAK + ']+', 'gu') : /\S+/g; }
+    function tokeny(text) { var t = String(text || ''); return t.match(tokenRe(t)) || ['']; }
+    // waga znaku w tych samych jednostkach co litery (≈0,07 s): znak chiński ≈ 0,2 s, kana ≈ 0,13 s, litera birmańska ≈ 0,155 s, laotańska i khmerska ≈ 0,09 s, tajska ≈ 0,08 s
+    function wagaZnakow(w) {
+        return (w.match(/[\p{L}\p{N}]/gu) || []).reduce(function (s, x) { return s + (/[\u3400-\u9FFF\uF900-\uFAFF]/.test(x) ? 2.8 : /[\u3040-\u30FF]/.test(x) ? 1.8 : /[\u0E00-\u0E7F]/.test(x) ? 1.1 : /[\u1000-\u109F]/.test(x) ? 2.2 : /[\u0E80-\u0EFF\u1780-\u17FF]/.test(x) ? 1.3 : 0.8); }, 0);
+    }
+
     function estimateWeight(w) {
         if (!w) return 0.4;
+        if (ZNAK_RE.test(w)) return Math.max(1, wagaZnakow(w));
         var c = w.replace(DIGRAPH_RE, '#'), weight = 0;
         for (var i = 0; i < c.length; i++) {
             var ch = c[i], prev = c[i - 1] || '', next = c[i + 1] || '';
@@ -1439,13 +1529,13 @@
     function cleanW(w) { return String(w).toLowerCase().replace(PUNCT_RE, ''); }
     // [FIX 2026-11-21] waga pauzy po słowie (te same jednostki co estimateWeight; „kurwa” ≈ 5,2)
     function punctPauseWeight(w) {
-        var m = String(w).match(/([,;:.!?…]+)["'»)\]]*$/);
+        var m = String(w).match(/([,;:.!?…、。，！？；：၊။។៕]+)["'»)\]」』”]*$/);
         if (!m) return 0;
         var r = m[1];
         // [FIX 2026-11-21] wagi dobrane na 12,5 tys. słów z czasami (audiobook 1,5×): kropka 6 zamiast 8.
         // Krótkich słów („i”, „w”, „z”) celowo NIE skracamy: test pokazał, że niższa waga pogarsza celowanie.
         if (/…|\.{2,}/.test(r)) return 6;
-        if (/[.!?]/.test(r)) return 6;
+        if (/[.!?。！？။។៕]/.test(r)) return 6;
         return 4.5;   // , ; :
     }
 
@@ -1456,7 +1546,7 @@
         // przy słowie ok. 200 ms) dostają własną wagę PO słowie, a tokeny bez liter (myślnik dialogowy „-”) nie zabierają
         // czasu. Wcześniej cały czas kwestii szedł proporcjonalnie na litery, więc słowa z drugiej połowy dłuższej
         // kwestii wypadały nawet 0,4 s za późno. Liczba tokenów zostaje ta sama (wordSpan liczy po spacjach).
-        var words = text.split(/\s+/).map(function (w) {
+        var words = tokeny(text).map(function (w) {
             var core = cleanW(w);
             if (!/[\p{L}\p{N}]/u.test(w)) return { word: w, weight: 0, pause: 0 };
             return { word: w, weight: estimateWeight(core), pause: punctPauseWeight(w) };
@@ -1481,7 +1571,7 @@
 
     // Zakres słów [first, last] obejmujący trafienie (wg podziału po spacjach).
     function wordSpan(text, match) {
-        var toks = String(text).trim().split(/\s+/), pos = 0, first = -1, last = -1;
+        var toks = tokeny(text), pos = 0, first = -1, last = -1;
         var mEnd = match.index + Math.max(1, match.word.length) - 1;
         var t = String(text);
         for (var i = 0; i < toks.length; i++) {
@@ -1532,7 +1622,7 @@
     var tailP20 = TAIL_P20_DEF, tailCalibN = 0, tailPad = 1;   // tailPad = P50/P20: plik systematycznie trzyma napis po mowie
     function cueUnits(text) {   // te same wagi co calculateWordTimings (słowa + pauzy z interpunkcji)
         var u = 0;
-        String(text || '').trim().split(/\s+/).forEach(function (w) {
+        tokeny(text).forEach(function (w) {
             if (!/[\p{L}\p{N}]/u.test(w)) return;
             u += estimateWeight(cleanW(w)) + punctPauseWeight(w);
         });
@@ -1543,7 +1633,7 @@
         cues.forEach(function (c) {
             if (c.segs && c.segs.length) return;
             var t = String(c.text || '');
-            if (t.split(/\s+/).length < 3) return;
+            if (tokeny(t).length < 3) return;
             var u = cueUnits(t), d = c.end - c.start;
             if (u > 0 && d > 0) r.push(d / u);
         });
@@ -1571,8 +1661,8 @@
         if (!tm2.length || !tm2[sp.first] || !tm2[sp.last]) return null;
         var from = tm2[sp.first].start;
         var to = Math.max(tm2[sp.last].end, from + 0.15);
-        var before = String(cue.text).trim().split(/\s+/).slice(0, sp.first).join(' ');
-        var stop = /[.!?…]|\.{2,}/.test(before);   // pauza w środku kwestii = nie ufamy „od początku”
+        var before = tokeny(cue.text).slice(0, sp.first).join(' ');
+        var stop = /[.!?…。！？။។៕]|\.{2,}/.test(before);   // pauza w środku kwestii = nie ufamy „od początku”
         var ratio = d / expected, gap = NaN;
         var nx = (typeof ci === 'number') ? cues[ci + 1] : null;
         if (nx && nx !== cue && nx.start >= cue.end) gap = nx.start - cue.end;
@@ -1633,7 +1723,7 @@
             var j = i;
             while (j + 1 < sg.length && sg[j + 1].off <= mEnd) j++;
             var from = sg[i].t;
-            var to = j + 1 < sg.length ? sg[j + 1].t : Math.min(cue.end, sg[j].t + asrWordDuration(text.slice(sg[j].off)));
+            var to = j + 1 < sg.length ? sg[j + 1].t : Math.min(Math.max(cue.end, sg[j].t + 0.6), sg[j].t + asrWordDuration(text.slice(sg[j].off)));
             var prevEnd = i > 0
                 ? sg[i - 1].t + asrWordDuration(text.slice(sg[i - 1].off, sg[i].off))
                 : NaN;
@@ -1718,6 +1808,15 @@
         return { a: { index: s + lead, word: first || 'x' }, b: { index: s + trimmed.length - last.length, word: last || 'x' } };
     }
 
+    // [AGENT-EXP] 2026-12-27: margines zależny od pewności. Na brzegu kwestii miejsce słowa jest prawie pewne, w środku długiej nie,
+    // więc Wstecz/Przód maleją przy brzegu i rosną w środku. Prawdziwe czasy słów (segs) = suwaki bez zmian.
+    // Współczynniki z pomiaru na ok. 4 tys. słów z czasami (_pomiar_cenzora.cjs).
+    function margines(c, wt) {
+        if (c.segs && c.segs.length) return { pre: 1, post: 1 };
+        var a = Math.max(0, wt.from - c.start), b = Math.max(0, c.end - wt.to), s = Math.min(2, Math.sqrt(a * b / ((a + b) || 1)));
+        return { pre: 0.875 + 0.5 * s, post: 0.5 + 0.25 * s };
+    }
+
     function planFromCues() {
         if (!wordRegex) buildRegex();
         var out = [], pre = prerollSec(), post = postrollSec();
@@ -1773,7 +1872,8 @@
                     var f = c.start + (m.index / total) * dur;
                     wt = { from: f, to: f + Math.max(0.15, (m.word.length / total) * dur) };
                 }
-                out.push({ start: Math.max(0, wt.from - pre), end: wt.to + extra + post, why: [{ w: m.word, t: c.text, src: 'plik' }] });
+                var mg = margines(c, wt);
+                out.push({ start: Math.max(0, wt.from - pre * mg.pre), end: wt.to + extra + post * mg.post, why: [{ w: m.word, t: c.text, src: 'plik' }] });
             });
         });
         if (off) out.forEach(function (w) { w.start = Math.max(0, w.start + off); w.end = Math.max(0, w.end + off); });
@@ -1863,7 +1963,7 @@
                 if (m !== v) { maskOrig.set(nodes[i], v); nodes[i].nodeValue = m; changed = true; }
             }
             if (!changed) {                                 // słowo rozbite na kilka węzłów (np. Netflix) — składamy linię
-                try { el.textContent = masked; } catch (e) { return; }
+                try { el.textContent = masked; maskOrig.set(el.firstChild, raw); } catch (e) { return; }
             }
         }
         el.setAttribute(MASK_ATTR, raw);
@@ -1971,7 +2071,7 @@
             try { el.removeAttribute(MASK_ATTR); } catch (e) {}
             var tns = textNodesIn(el, []);               // przywróć oryginały węzłom, które podmieniliśmy
             for (var k = 0; k < tns.length; k++) {
-                if (maskOrig.has(tns[k])) { try { tns[k].nodeValue = maskOrig.get(tns[k]); } catch (e) {} maskOrig.delete(tns[k]); }
+                if (maskOrig.has(tns[k])) { try { tns[k].nodeValue = nodeRaw(tns[k]); } catch (e) {} maskOrig.delete(tns[k]); }
             }
             // linia złożona z wielu span-ów (fallback) nie ma już starych węzłów — bierzemy oryginał z atrybutu
             if (raw != null && visibleText(el) === maskStr(raw) && visibleText(el) !== raw) {
@@ -2006,23 +2106,32 @@
         return raw;
     }
     // To samo bez zaglądania w atrybut: oryginał z pamięci podmienionych węzłów tekstowych.
+    // [AGENT-EXP] 2026-12-27: odtwarzacz (React) wpisuje nową kwestię do TEGO SAMEGO węzła — zapamiętany tekst jest wtedy stary
+    function nodeRaw(n) {
+        var o = maskOrig.get(n);
+        return o !== undefined && n.nodeValue === maskStr(o) ? o : n.nodeValue;
+    }
     function rawNodesText(el) {
         var out = '';
         for (var n = el.firstChild; n; n = n.nextSibling) {
-            if (n.nodeType === 3) out += maskOrig.has(n) ? maskOrig.get(n) : n.nodeValue;
+            if (n.nodeType === 3) out += nodeRaw(n);
             else if (n.nodeType === 1) out += String(n.nodeName).toUpperCase() === 'BR' ? ' ' : rawNodesText(n);
         }
         return out;
     }
     function readSelsIn(root, sel, vr, parts) {
-        var nodes;
+        var nodes, wziete = [];
         try { nodes = root.querySelectorAll(sel); } catch (e) { return; }
         for (var k = 0; k < nodes.length; k++) {
+            // [AGENT-EXP] 2026-12-27: ramka napisu i linia w środku pasują do tego samego selektora — tekst liczymy raz
+            // (dubel dawał drugą, fałszywą ciszę); własnego panelu rozszerzenia nie czytamy.
+            if (wziete.some(function (w) { return w.contains(nodes[k]); }) || nodes[k].closest('[data-lektor-ui], [data-lowca-ui]')) continue;
             var tx = domText(nodes[k]).replace(/\s+/g, ' ');   // [AGENT-EXP] 2026-10-20: było textContent
             if (!tx.trim()) continue;
             var r = nodes[k].getBoundingClientRect();
             if (!(r.width > 0 && r.height > 0)) continue;
             if (vr && !(r.right > vr.left && r.left < vr.right && r.bottom > vr.top - 40 && r.top < vr.bottom + 40)) continue;
+            wziete.push(nodes[k]);
             parts.push(tx);
         }
     }
@@ -2110,7 +2219,7 @@
     // Wynik w sekundach filmu (model liczy ms przy swoim tempie 1,5×, więc × pmtRate / 1000).
     function liveSpeech(beforeText, wordTok, lineText) {
         var pmt = window.PMT_MUTE_TIMER, b = String(beforeText || '').trim();
-        if (pmt && pmt.extractFeatures && pmt.estimateWordMs) {
+        if (pmt && pmt.extractFeatures && pmt.estimateWordMs && !ZNAK_RE.test(lineText)) {
             try {
                 var mr = pmtRate(pmt), total = Math.max(1, String(lineText || '').trim().split(/\s+/).length);
                 var toks = b ? b.split(/\s+/) : [], ms = 0, idx = 0;
@@ -2125,7 +2234,7 @@
                 return { before: ms * mr / 1000, word: Math.max(0.25, wms * mr / 1000) };
             } catch (e) {}
         }
-        var w = b ? b.split(/\s+/).reduce(function (s, x) { return s + estimateWeight(cleanW(x)); }, 0) : 0;
+        var w = b ? tokeny(b).reduce(function (s, x) { return s + estimateWeight(cleanW(x)); }, 0) : 0;
         return { before: w * SEC_PER_WEIGHT, word: Math.max(0.25, estimateWeight(cleanW(wordTok)) * SEC_PER_WEIGHT) };
     }
 
@@ -2142,6 +2251,7 @@
         var keep = new Set();
         matches.forEach(function (m) {
             var sig = key + '|' + m.word.toLowerCase() + '|' + flat.slice(Math.max(0, m.index - 12), m.index).toLowerCase();
+            while (keep.has(sig)) sig += '+';   // [AGENT-EXP] 2026-12-27: to samo słowo kilka razy z rzędu = kilka cięć
             keep.add(sig);
             if (liveSeen.has(sig)) return;
             liveSeen.add(sig);
@@ -2155,7 +2265,7 @@
                 return;
             }
             var before = m.index >= base ? flat.slice(base, m.index) : '';
-            var est = liveSpeech(before, flat.slice(m.index, m.index + m.word.length + 3).split(/\s+/)[0] || m.word, flat.slice(base));
+            var est = liveSpeech(before, ZNAK_RE.test(m.word) ? m.word : flat.slice(m.index, m.index + m.word.length + 3).split(/\s+/)[0] || m.word, flat.slice(base));
             var from = anchor + est.before + opt.subOffsetMs / 1000;   // [FIX 2026-11-21] przesunięcie napisów także w live
             var to = from + est.word;
             var preroll = prerollSec();
@@ -2192,10 +2302,25 @@
         }
         return vidFromUrl();
     }
+    // [AGENT-EXP] 2026-12-27: kopia wybierzFilm() z lektor_scheduler.js (tu świat MAIN) — zmieniaj obie
+    function wybierzFilm(prime, cur) {
+        var pl = prime && document.querySelector('#dv-web-player');
+        var all = Array.prototype.slice.call((pl || document).querySelectorAll(prime && !pl ? 'video:not(#main video)' : 'video'));
+        var ok = all.filter(function (v) { return v.readyState > 0; });
+        if (!ok.length) return all.indexOf(cur) >= 0 ? cur : all[0] || null;
+        if (ok.length === 1) return ok[0];
+        var area = ok.map(function (v) { var r = v.getBoundingClientRect(); return r.width * r.height; }), max = Math.max.apply(null, area);
+        return ok.filter(function (v, i) { return area[i] * 4 >= max; })   // miniatury z podglądem to nie film
+            .reduce(function (a, b) {
+                if (a.paused !== b.paused) return a.paused ? b : a;
+                var d = (b.duration || 0) - (a.duration || 0);
+                return d > 0 || (!(d < 0) && b === cur) ? b : a;
+            });
+    }
     function mainVideo() {
         var pl = playerEl(), v = pl && pl.querySelector('video');
         if (v) return v;
-        var all = document.querySelectorAll('video'), best = null, bestA = 0;
+        var all = document.querySelectorAll('video');
         // [AGENT-EXP] 2026-11-14: Facebook — w feedzie jest wiele <video>; bierzemy ten, który GRA i jest na ekranie,
         // inaczej `video.muted` trafiał w film poza widokiem (a napisy czytaliśmy z innego prostokąta).
         if (IS_FB) {
@@ -2209,11 +2334,7 @@
             }
             if (fv) return fv;
         }
-        for (var i = 0; i < all.length; i++) {
-            var a = (all[i].videoWidth || 0) * (all[i].videoHeight || 0);
-            if (a > bestA) { bestA = a; best = all[i]; }
-        }
-        return best;
+        return wybierzFilm(IS_PV);   // [AGENT-EXP] 2026-12-27
     }
     function isAd() {
         var pl = playerEl();
@@ -2318,6 +2439,14 @@
     }
 
     var curVid = null, lastT = null, lastRate = null, lastFilmReject = -1;
+    var filmOk = true;   // plik napisów należy do filmu, który teraz gra (ustala tick)
+    // [AGENT-EXP] 2026-12-27: czy plik napisów rządzi ciszą. Nie, gdy „pobrane napisy” są wyłączone, plik jest z innego
+    // filmu albo w innym języku niż lista słów — wtedy czytamy ekran (dotąd sam fakt posiadania pliku blokował ekran).
+    function fileRules() {
+        if (!opt.cenzorOn || !cueMode || !filmOk) return false;
+        var l = cues === cuesByVid.get(curVid) && ytLang.get(curVid);
+        return !l || isPl(l);
+    }
     var AUDIO_LEAD_MS = 30;   // [FIX 2026-11-21] opóźnienie wyjścia audio — słuchawki/głośniki na kablu
 
     // [DIAG 2026-11-26] dziennik: jakie słowo (i z jakiej linii napisów) wyciszyło film → mostek zapisuje do chrome.storage
@@ -2356,7 +2485,7 @@
         // do poprzedniego filmu — nie tniemy z niej (zostaje live). Gdy wróci tamten film (np. po reklamie), lista wraca.
         var curDur = (cueMode && durGate()) ? videoDur() : 0;
         if (curDur && !cuesDur) cuesDur = curDur;   // długość znana dopiero teraz — lista należy do tego filmu
-        var filmOk = !curDur || sameFilm(cuesDur, curDur);
+        filmOk = !curDur || sameFilm(cuesDur, curDur);
         if (!filmOk && lastFilmReject !== Math.round(curDur)) {
             lastFilmReject = Math.round(curDur);
             applyMute(false); liveWins = [];
@@ -2374,7 +2503,7 @@
         var tq = t + AUDIO_LEAD_MS / 1000 * rate;
         if (!isAd()) {
             if (inCoverage) want = windows.find(function (w) { return tq >= w.start && tq < w.end; });
-            if (!want && opt.cenzorLive && (priorityLive || !useCues || !inCoverage)) {
+            if (!want && opt.cenzorLive && (priorityLive || !fileRules() || !inCoverage)) {
                 want = liveWins.find(function (w) { return tq >= w.start && tq < w.end; });
                 if (want) addLiveMark(want);
             }
@@ -2388,7 +2517,7 @@
     function liveReadingAllowed(t) {
         if (!opt.cenzorLive) return false;
         // [AGENT-EXP] 2026-11-15: wybór źródła napisów (Immersive / wbudowane) nie wyłącza już pierwszeństwa pliku
-        if (!cueMode) return true;                          // brak pliku — jak dotąd, cały czas z ekranu
+        if (!fileRules()) return true;                      // brak pliku albo plik nie rządzi — cały czas z ekranu
         if (t < covStart - 5) return true;                  // napisy zaczynają się później niż film
         if (opt.cenzorPriority === 'live') return true;                              // [FIX 2026-11-16] ekran ma pierwszeństwo także w pokryciu pliku
         return t >= covEnd - (opt.cenzorPriority === 'hybrid' ? LIVE_WARMUP_SEC : 0);  // 'file': dopiero po końcu pliku; 'hybrid': rozbieg 30 s jak wcześniej
@@ -2560,12 +2689,17 @@
     }
 
     // rAF staje w karcie w tle, a YouTube często gra w tle — wtedy setTimeout.
+    var loopRaf = 0, loopTimer = 0;
     function loop() {
+        cancelAnimationFrame(loopRaf); clearTimeout(loopTimer);
         try { tick(); } catch (e) {}
         try { previewTick(); } catch (e) {}   // [FIX 2026-11-21] podgląd działa też przy wyłączonym cenzorze
-        if (document.hidden) setTimeout(loop, 40);
-        else requestAnimationFrame(loop);
+        if (document.hidden) loopTimer = setTimeout(loop, 40);
+        else loopRaf = requestAnimationFrame(loop);
     }
+    // [AGENT-EXP] 2026-12-27: klatka zamówiona tuż przed schowaniem karty już nie przychodzi — pętla stawała (brak ciszy albo
+    // film wyciszony aż do powrotu na kartę). Zmiana widoczności przestawia ją na zegar i z powrotem.
+    document.addEventListener('visibilitychange', loop);
 
     function ready(fn) {
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true });
@@ -2612,7 +2746,7 @@
                 mask: maskOn(),   // [AGENT-EXP] 2026-11-17: kreski w napisach na ekranie (tryb „dashes”)
                 // [AGENT-EXP] 2026-11-29: wszystkie okna ciszy [start, koniec] w s — czerwone znaczniki na pasku lektora
                 // [AGENT-EXP] 2026-12-09: także minione (nie znikają) + wyciszenia z ekranu na stronach bez pliku napisów
-                marks: (opt.cenzorOn ? windows : []).concat(liveMarks).map(function (w) { return [Math.round(w.start * 10) / 10, Math.round(w.end * 10) / 10]; }),
+                marks: (opt.cenzorOn && filmOk ? windows : []).concat(liveMarks).map(function (w) { return [Math.round(w.start * 10) / 10, Math.round(w.end * 10) / 10]; }),
                 windows: windows.length, track: lastTrackInfo, muting: muting,
                 coveredFrom: Math.round(covStart * 10) / 10,   // [AGENT-EXP] 2026-11-14: od kiedy plik pokrywa film (0 = od początku)
                 coveredUntil: Math.round(covEnd * 10) / 10,

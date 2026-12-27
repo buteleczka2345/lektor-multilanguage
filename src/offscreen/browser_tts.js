@@ -10,10 +10,14 @@
 // * błąd głosu sieciowego → głos lokalny i ta sama kwestia jeszcze raz,
 // * długi tekst dzielony na kawałki ≤ 200 znaków (Chrome ucina głosy Google po ~15 s mowy).
 
+import { baza } from '../lang/jezyki.js';
+
 const START_MAX_MS = 8000;   // speak() → onstart (głosy sieciowe zwykle 200–1300 ms)
 const CPS = 14;              // znaki na sekundę przy tempie 1 — szacunek dla strażnika końca
 const CHUNK_MAX = 200;
 
+// [AGENT-EXP] 2026-12-26: kantoński (zh-HK / yue) to inny język niż mandaryński (zh-CN / zh-TW)
+const glowny = (l) => { l = norm(l); return l === 'zh-hk' || l.startsWith('yue') ? 'yue' : baza(l); };
 function norm(l) { return String(l || '').replace('_', '-').toLowerCase(); }
 
 export default class BrowserTTSManager {
@@ -31,6 +35,7 @@ export default class BrowserTTSManager {
         this.queue = [];
         this.current = null;
         this.paused = false;
+        this.hold = false;        // [AGENT-EXP] 2026-12-27: film stoi — po bieżącej kwestii czekamy (release)
         this.hangs = 0;
         this.onidle = null;       // kolejka opróżniona (offscreen → TTS_QUEUE_IDLE)
         this._u = null;
@@ -82,8 +87,8 @@ export default class BrowserTTSManager {
     // Punkty: Google +200, Microsoft Natural/Online +80, enhanced/premium/neural +50, dokładny kod (pl-pl) +20,
     // sam główny kod (pl) — 1; „compact” −10. Tylko głosy w danym języku.
     _score(v, onlyLocal) {
-        const lang = norm(v.lang), full = norm(this.lang), base = full.split('-')[0];
-        if (!lang || lang.split('-')[0] !== base) return 0;
+        const lang = norm(v.lang), full = norm(this.lang);
+        if (!lang || glowny(lang) !== glowny(full)) return 0;
         if (onlyLocal && !v.localService) return 0;
         const s = String(v.name || '') + ' ' + String(v.voiceURI || '');
         let score = 1;
@@ -106,7 +111,7 @@ export default class BrowserTTSManager {
 
     pickVoice() {
         if (this.voiceName) {
-            const v = this._voices().find((x) => x.name === this.voiceName);
+            const v = this._voices().find((x) => x.name === this.voiceName && glowny(x.lang) === glowny(this.lang));
             if (v && (!this.forceLocal || v.localService)) return v;
         }
         if (this.forceLocal) return this.pickLocal() || this._best(false);
@@ -116,9 +121,8 @@ export default class BrowserTTSManager {
     pickLocal() { return this._best(true); }
 
     listVoices(all) {
-        const base = norm(this.lang).split('-')[0];
         return this._voices()
-            .filter((v) => all || norm(v.lang).split('-')[0] === base)
+            .filter((v) => all || glowny(v.lang) === glowny(this.lang))
             .map((v) => ({ name: v.name, lang: v.lang, local: !!v.localService }));
     }
 
@@ -195,7 +199,7 @@ export default class BrowserTTSManager {
 
     _pump() {
         if (this.current) return;
-        let next = this.queue.shift();
+        let next = this.hold ? null : this.queue.shift();
         while (next && next.expireAt && Date.now() > next.expireAt && !next.noSkip) {
             this._end(next, 'expired');
             next = this.queue.shift();
@@ -256,7 +260,7 @@ export default class BrowserTTSManager {
         u.onstart = () => {
             if (this._u !== u) return;
             this.hangs = 0;
-            arm(Math.round(chunk.length / CPS / u.rate * 1000 * 2 + 4000), 'brak końca');
+            arm(Math.round(chunk.length / (/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(chunk) ? 5 : CPS) / u.rate * 1000 * 2 + 4000), 'brak końca');
             if (!item.started) { item.started = true; try { if (item.onstart) item.onstart(); } catch (e) {} }
         };
         u.onend = () => done('end');
@@ -292,17 +296,16 @@ export default class BrowserTTSManager {
         this.current = null;
         this.queue = [];
         this._u = null;
-        this.paused = false;
+        this.paused = this.hold = false;
         if (this.synth) { try { this.synth.cancel(); } catch (e) {} }
         if (cur) this._end(cur, 'stopped');
         for (const it of q) this._end(it, 'stopped');
     }
 
-    // [AGENT-EXP] 2026-10-22: miękka pauza — bieżąca kwestia czyta się do końca, czekające przepadają
-    dropQueued() {
-        const q = this.queue;
-        this.queue = [];
-        for (const it of q) this._end(it, 'stopped');
+    release(drop) {
+        this.hold = false;
+        if (drop) for (const it of this.queue.splice(0)) this._end(it, 'stopped');
+        this._pump();
     }
 
     pause() {

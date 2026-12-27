@@ -1,10 +1,12 @@
 import { cacheGetTexts, cachePutTexts } from './subs_cache.js';
+import { jezykLektora, kodDla, umie, nazwa, baza } from '../lang/jezyki.js';   // [AGENT-EXP] 2026-12-26: 🌍 tłumaczymy na „Język lektora”
 import '../../assets/phrase_dict.js'; // [AGENT-EXP] 2026-10-15: słownik fraz (idiomy z Pipera) → globalThis.__LektorPhrase
 
 /* EXT-TRANSLATE: adaptery silnikow sieciowych (osobny modul eksperymentu).
    Uzywane TYLKO gdy extTrOn === true. Format zapytan na podstawie TWP. */
 
-const EXT_TR_ENGINES = ['google', 'bing', 'deepl', 'ai']; // [AGENT-EXP] 'ai' = silnik AI (OpenAI-compatible)
+const EXT_TR_ENGINES = ['google', 'bing', 'ai'];   // [AGENT-EXP] 2026-12-27: bez DeepL — jego darmowy adres odpowiada 404
+// // [AGENT-EXP] 'ai' = silnik AI (OpenAI-compatible)
 
 let extTrIdx = 0;                 // pozycja round-robin
 let extTrCooldownUntil = {};      // { engine: timestamp } — padniety odpoczywa (20 s → 1 min → 5 min)
@@ -23,11 +25,12 @@ function extTrCooldown(engine) {
 // [AGENT-EXP] Kolejność prób: wybrany silnik NAJPIERW, potem pozostałe (round-robin), z pominięciem odpoczywających.
 // Wcześniej przy jawnym wyborze (np. Bing) jego awaria = brak tłumaczenia; teraz idzie następny silnik.
 // Silnik 'ai' wymaga klucza — bez klucza go pomijamy. 'gtab' (karta Google) tylko z ręcznego wyboru.
-async function extTrEngineOrder(engineOpt) {
+async function extTrEngineOrder(engineOpt, tgt) {
     const now = Date.now();
-    const list = (await extTrAiOn()) ? EXT_TR_ENGINES : EXT_TR_ENGINES.filter((e) => e !== 'ai');
+    const ai = await extTrAiOn();
+    const list = EXT_TR_ENGINES.filter((e) => (e !== 'ai' || ai) && umie(e, tgt));   // [AGENT-EXP] 2026-12-26: bez tłumaczy, którzy nie znają tego języka
     const order = [];
-    if (list.includes(engineOpt) || engineOpt === 'gtab') order.push(engineOpt);
+    if (list.includes(engineOpt) || (engineOpt === 'gtab' && umie('gtab', tgt))) order.push(engineOpt);
     for (let i = 0; i < list.length; i++) {
         const e = list[(extTrIdx + i) % list.length];
         if (!order.includes(e)) order.push(e);
@@ -48,7 +51,7 @@ async function extTrFetchText(url, reqInit) {
             referrer: 'https://www.youtube.com/',
             headers: {
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-                'Accept-Language': 'pl-PL,pl;q=0.9,en;q=0.6'
+                'Accept-Language': navigator.languages.join(',')
             },
             ...(reqInit || {})
         });
@@ -152,7 +155,7 @@ async function extTrAi(src, tgt, texts) {
     const c = await extTrAiCfg();
     if (!c.key) throw new Error('AI: brak klucza API');
     if (extTrCountWords(texts.join(' ')) === 0) return texts.map(() => '');
-    const langName = (l) => (l === 'pl' ? 'Polish' : l === 'en' ? 'English' : (l || 'unknown'));
+    const langName = (l) => (l && l !== 'auto' ? nazwa(l, 'en') : 'the source language');
     const sys = 'You are a translation engine. Translate the user\'s text from ' + langName(src) +
         ' to ' + langName(tgt) + '. Output ONLY the translation, no quotes, no commentary. ' +
         'The separator " /// " separates segments: translate each segment independently and KEEP the separator " /// " exactly unchanged in your output.';
@@ -277,45 +280,7 @@ async function extTrBing(src, tgt, texts) {
     if (!out.some(Boolean)) throw new Error('Bing: puste tlumaczenie');
     return out;
 }
-/* EXT-TRANSLATE cz.3: DeepL + wywolanie silnika z cache + fallback. */
-
-async function extTrDeepl(src, tgt, texts) {
-    // [AGENT-EXP] target_lang WIELKIMI literami („PL”) → DeepL oddawał tekst po ANGIELSKU (bez błędu, więc
-    // lektor czytał angielski); małe („pl”) → po polsku. Bez source_lang DeepL sam rozpoznaje język
-    // (wcześniej „auto” = zawsze EN, co psuło inne języki).
-    const tgtL = tgt === 'en' ? 'en-US' : String(tgt || 'pl').toLowerCase();
-    const url = 'https://oneshot-free.www.deepl.com/v1/storefront/translate';
-    const body = { language_model: 'next-gen', target_lang: tgtL, usage_type: 'Translate', text: texts };
-    if (src && src !== 'auto') body.source_lang = String(src).toUpperCase();
-    const raw = await extTrFetchText(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-    });
-    const data = JSON.parse(raw);
-    const tr = data && data.translations;
-    if (!Array.isArray(tr) || !tr.length || !tr[0].text) throw new Error('DeepL: pusta odpowiedz');
-    // [FIX 2026-11-02] DeepL oddaje tłumaczenie dla KAŻDEGO tekstu z tablicy — wtedy 1:1. Wcześniej brane było tylko
-    // pierwsze i rozkładane na wszystkie kwestie według liczby słów (zdania cięte w połowie, reszta tłumaczeń ginęła).
-    if (tr.length === texts.length && tr.length > 1) {
-        const all = tr.map((x) => String((x && x.text) || '').trim());
-        if (all.some(Boolean)) return all;
-    }
-    const flat = String(tr[0].text);
-    if (texts.length === 1) return [flat.trim()];
-    const words = flat.split(/\s+/).filter(Boolean);
-    const srcWords = texts.map(extTrCountWords);
-    const total = srcWords.reduce((a, b) => a + b, 0) || 1;
-    const out = [];
-    let pos = 0;
-    for (let i = 0; i < texts.length; i++) {
-        const n = i === texts.length - 1 ? words.length - pos : Math.round(words.length * srcWords[i] / total);
-        out.push(words.slice(pos, pos + n).join(' '));
-        pos += n;
-    }
-    if (!out.some(Boolean)) throw new Error('DeepL: puste tlumaczenie');
-    return out;
-}
+/* EXT-TRANSLATE cz.3: wywolanie silnika z cache + fallback. */
 
 // ===== Silnik chrome-ai (Gemini Nano przez offscreen) + trwała pamięć tłumaczeń =====
 // Pamięć aiTranslationMemory współdzielona z AI Subtitle Translatorem na stronie ustawień.
@@ -330,22 +295,23 @@ function aiHash(s) {
     }
     return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
 }
-async function aiMemGet(src) {
+const aiKey = (src, tgt) => aiHash((tgt === 'pl' ? '' : tgt + '|') + src);
+async function aiMemGet(src, tgt) {
     try {
         const r = await chrome.storage.local.get([AI_MEM_KEY, 'pamiecTlumaczenOn']);
         if (r.pamiecTlumaczenOn === false) return '';   // [AGENT-EXP] 2026-11-26: przełącznik 💾 Pamięć tłumaczeń
         const mem = (r && r[AI_MEM_KEY]) || {};
-        const e = mem[aiHash(src)];
+        const e = mem[aiKey(src, tgt)];
         return e && e.pl ? String(e.pl) : '';
     } catch (e) { return ''; }
 }
-async function aiMemSave(src, pl, engine) {
+async function aiMemSave(src, pl, engine, tgt) {
     if (!src || !pl) return;
     try {
         const r = await chrome.storage.local.get([AI_MEM_KEY, 'pamiecTlumaczenOn']);
         if (r.pamiecTlumaczenOn === false) return;   // [AGENT-EXP] 2026-11-26: przełącznik 💾 Pamięć tłumaczeń
         const mem = (r && r[AI_MEM_KEY] && typeof r[AI_MEM_KEY] === 'object') ? r[AI_MEM_KEY] : {};
-        mem[aiHash(src)] = { src: String(src).slice(0, 2000), pl: String(pl).slice(0, 2000), engine: engine || 'chrome-ai', ts: Date.now() };
+        mem[aiKey(src, tgt)] = { src: String(src).slice(0, 2000), pl: String(pl).slice(0, 2000), engine: engine || 'chrome-ai', ts: Date.now() };
         const keys = Object.keys(mem);
         if (keys.length > AI_MEM_MAX) {
             keys.sort((a, b) => (mem[a].ts || 0) - (mem[b].ts || 0));
@@ -364,27 +330,29 @@ function aiOffscreen(payload) {
         } catch (e) { reject(e); }
     });
 }
-async function aiChromeOpts() {
+async function aiChromeOpts(tgt) {
+    const pl = 'Tłumacz na naturalny polski lektorski. Tylko tłumaczenie, bez dopisków.';
+    const def = tgt === 'pl' ? pl : 'Translate into natural spoken ' + nazwa(tgt, 'en') + ' for a voice-over. Output only the translation, no comments.';
     try {
         const r = await chrome.storage.local.get(['aiChromeMode', 'aiChromeContext', 'aiChromeContextChars', 'aiChromePrompt']);
         return {
             mode: r.aiChromeMode === 'prompt' ? 'prompt' : 'translator',
             ctxN: Math.max(0, parseInt(r.aiChromeContext || '5', 10) || 0),
             ctxChars: Math.max(0, parseInt(r.aiChromeContextChars || '1000', 10) || 0),
-            prompt: (typeof r.aiChromePrompt === 'string' && r.aiChromePrompt.trim())
+            prompt: (typeof r.aiChromePrompt === 'string' && r.aiChromePrompt.trim() && r.aiChromePrompt.trim() !== pl)
                 ? r.aiChromePrompt
-                : 'Tłumacz na naturalny polski lektorski. Tylko tłumaczenie, bez dopisków.'
+                : def
         };
     } catch (e) {
-        return { mode: 'translator', ctxN: 5, ctxChars: 1000, prompt: 'Tłumacz na naturalny polski lektorski. Tylko tłumaczenie, bez dopisków.' };
+        return { mode: 'translator', ctxN: 5, ctxChars: 1000, prompt: def };
     }
 }
 async function extTrChromeAi(src, tgt, texts) {
-    const o = await aiChromeOpts();
+    const o = await aiChromeOpts(tgt);
     const out = new Array(texts.length);
     const todo = [];
     for (let i = 0; i < texts.length; i++) {
-        const saved = await aiMemGet(texts[i]);
+        const saved = await aiMemGet(texts[i], tgt);
         if (saved) out[i] = saved;
         else todo.push(i);
     }
@@ -397,12 +365,12 @@ async function extTrChromeAi(src, tgt, texts) {
     }));
     const resp = await aiOffscreen({
         action: 'AI_CHROME_TRANSLATE',
-        mode: o.mode, srcLang: src || 'en', contextChars: o.ctxChars, prompt: o.prompt, items
+        mode: o.mode, srcLang: src || 'en', tgt, contextChars: o.ctxChars, prompt: o.prompt, items
     });
     if (!resp || !resp.ok || !Array.isArray(resp.results)) throw new Error('AI Chrome: brak odpowiedzi');
     resp.results.forEach((r) => {
         out[r.idx] = r.text || '';
-        if (r.text) aiMemSave(texts[r.idx], r.text).catch(() => {});
+        if (r.text) aiMemSave(texts[r.idx], r.text, undefined, tgt).catch(() => {});
     });
     if (!out.some(Boolean)) throw new Error('AI Chrome: puste tłumaczenie (model niedostępny?)');
     return out;
@@ -459,11 +427,11 @@ async function gtabEnsure(src, tgt) {
         console.log('[LiveDub SW] Google karta: otwieram nową kartę (' + src + ' → ' + tgt + ')');
         tab = await chrome.tabs.create({ url: gtabUrl(src, tgt), active: false, pinned: true });
         gtabId = tab.id;
-        gtabTabLang = src;
-    } else if (tab.discarded || !gtabIsTranslate(tab.url) || gtabTabLang !== src) {
+        gtabTabLang = src + '>' + tgt;
+    } else if (tab.discarded || !gtabIsTranslate(tab.url) || gtabTabLang !== src + '>' + tgt) {
         console.log('[LiveDub SW] Google karta: przeładowuję (' + src + ' → ' + tgt + ')');
         await chrome.tabs.update(tab.id, { url: gtabUrl(src, tgt) });
-        gtabTabLang = src;
+        gtabTabLang = src + '>' + tgt;
     }
     try { await chrome.storage.session.set({ gtabId, gtabTabLang }); } catch (e) {}
     // Karta nie może zostać uśpiona/zrzucona przez oszczędzanie pamięci
@@ -619,14 +587,24 @@ async function extTrGoogleTab(src, tgt, texts) {
 }
 // Cały tekst (paczka pliku SRT, jak w skrypcie 2.9) w karcie Google — dla tłumacza napisów w ustawieniach.
 async function gtabTranslateText(src, text) {
-    const job = gtabLock.then(() => gtabOnce(src, 'pl', String(text || '')));
+    const tgt = kodDla('gtab', await jezykLektora());
+    const job = gtabLock.then(() => gtabOnce(src, tgt, String(text || '')));
     gtabLock = job.catch(() => {});
     return job;
 }
 // ===== koniec silnika 'gtab' =====
 
+// [AGENT-EXP] 2026-12-27: kod języka filmu, jaki rozumie tłumacz ('iw' → 'he', 'und' → rozpoznaj sam); na nieznany kod Bing odpowiada błędem 400
+function extTrSrcKod(engine, src) {
+    if (!src || src === 'auto') return 'auto';
+    const l = baza(src);
+    if (l === 'zh') return extTrSrcLang('', src) === 'zh-Hant' ? 'zh-Hant' : kodDla(engine, l);
+    return !l || l === 'sr' ? l || 'auto' : kodDla(engine, l);
+}
 async function extTrEngineCall(engine, src, tgt, texts) {
-    const key = (t) => engine + '|' + src + '|pl|' + t;
+    if (['google', 'gtab', 'bing'].includes(engine)) src = extTrSrcKod(engine, src);
+    const key = (t) => engine + '|' + src + '|' + tgt + '|' + t;
+    const kod = kodDla(engine, tgt);   // ten sam język ma u tłumaczy różne kody (chiński: zh-CN / zh-Hans)
     const uncached = [];
     const uncachedPos = [];
     const out = new Array(texts.length);
@@ -637,23 +615,23 @@ async function extTrEngineCall(engine, src, tgt, texts) {
     });
     if (uncached.length) {
         let res;
-        if (engine === 'google') res = await extTrGoogle(src, tgt, uncached);
-        else if (engine === 'gtab') res = await extTrGoogleTab(src, tgt, uncached);
+        if (engine === 'google') res = await extTrGoogle(src, kod, uncached);
+        else if (engine === 'gtab') res = await extTrGoogleTab(src, kod, uncached);
         else if (engine === 'bing') {
             // [AGENT-EXP] Checkbox „Microsoft/Bing — tryb batch": OFF = stara metoda z tagami <bN>, ON = czysta tablica (styl Immersive).
-            if (await extTrMicrosoftBatchOn()) res = await extTrBingBatch(src, tgt, uncached);
-            else res = await extTrBing(src, tgt, uncached);
+            if (await extTrMicrosoftBatchOn()) res = await extTrBingBatch(src, kod, uncached);
+            else res = await extTrBing(src, kod, uncached);
         }
         else if (engine === 'ai') res = await extTrAi(src, tgt, uncached); // [AGENT-EXP]
         else if (engine === 'chrome-ai') res = await extTrChromeAi(src, tgt, uncached); // AI Chrome na żądanie (Gemini Nano)
-        else res = await extTrDeepl(src, tgt, uncached);
+        else throw new Error('nieznany silnik: ' + engine);
         uncached.forEach((t, j) => {
             const v = res[j] || '';
             out[uncachedPos[j]] = v;
             if (v) {
                 extTrCache.set(key(t), v);
                 if (extTrCache.size > 2000) { const fk = extTrCache.keys().next().value; extTrCache.delete(fk); }
-                aiMemSave(t, v, engine === 'chrome-ai' ? undefined : engine).catch(() => {});
+                aiMemSave(t, v, engine === 'chrome-ai' ? undefined : engine, tgt).catch(() => {});
             }
         });
     }
@@ -661,7 +639,8 @@ async function extTrEngineCall(engine, src, tgt, texts) {
 }
 
 // [AGENT-EXP] 2026-10-15: gotowe tłumaczenie ze słownika fraz albo '' (słownik: assets/phrase_dict.js).
-function extTrPhrase(text, src) {
+function extTrPhrase(text, src, tgt) {
+    if (tgt !== 'pl') return '';   // słownik fraz jest tylko polski
     try { const P = globalThis.__LektorPhrase; return (P && P.lookup(text, src)) || ''; } catch (e) { return ''; }
 }
 
@@ -669,11 +648,10 @@ function extTrPhrase(text, src) {
 // [AGENT-EXP] 2026-10-15: jeszcze wcześniej słownik fraz (idiomy, które tłumacze biorą dosłownie) — wygrywa też
 // ze starym dosłownym tłumaczeniem z pamięci. Wspólne wejście EXT_TR_LIST, EXT_TR_LIVE i EXT_TR_PUSH (porcje).
 // Trafień ze słownika nie zapisujemy w pamięci (słownik i tak jest pierwszy).
-// [AGENT-EXP] 2026-10-15 (z userscriptu Piper 4.2.17): „ANGIELSKI LOKALNIE, INNE JĘZYKI W CHMURZE” — przy silniku
-// „lokalny” angielski tłumaczy Translator Chrome (offscreen, akcja TR_LOCAL_EN; gdy niedostępny — Bing), a każdy
-// inny język od razu Bing (gdy zawiedzie — Google / DeepL). Opcja extTrNonEnCloud (domyślnie WŁ.); wyłączona =
-// jak dawniej (wszystko Bingiem). Język: ze ścieżki napisów, a przy „auto” — częste słowa (wykrywacz języka Chrome
-// nie działa w service workerze, a w Chrome użytkownika w ogóle).
+// [AGENT-EXP] 2026-12-27: „lokalny” = Translator Chrome (offscreen, akcja TR_LOCAL) dla każdego języka, do którego
+// Chrome ma pobrany pakiet; bez pakietu — chmura (extTrOther, dalej następne silniki).
+// Opcja extTrOnlyEnLocal (domyślnie WYŁ.): lokalnie tylko angielski. Język: ze ścieżki napisów, a przy „auto” — częste
+// słowa angielskie, pismo i chrome.i18n.detectLanguage (LanguageDetector w Chrome użytkownika nie działa).
 const EXT_TR_EN_WORDS = /(?<![\p{L}'])(the|and|you|your|i|it|is|are|was|were|be|been|have|has|had|do|does|did|not|no|yes|yeah|what|where|when|who|why|how|this|that|there|here|to|of|in|on|at|for|with|my|me|we|us|he|him|she|her|they|them|can|could|will|would|just|get|got|go|going|come|know|want|let|okay|ok|oh|hey|please|sorry|thank|thanks|right|well|now|so|but|if|all|up|out|about|from|stop|wait|look|man|god|good|fine|really)(?![\p{L}])/giu;
 // częste słowa innych języków pisanych łacinką bez znaków diakrytycznych (es, fr, de, it, pt, nl)
 const EXT_TR_NONEN_WORDS = /(?<![\p{L}'])(el|la|los|las|que|es|un|una|unos|y|en|por|para|con|del|al|lo|se|muy|pero|como|esto|eso|le|les|des|et|est|je|tu|il|elle|nous|vous|ils|pas|ce|sur|avec|dans|qui|der|die|das|und|ist|nicht|ich|du|ein|eine|mit|sie|wir|ihr|auch|aber|noch|het|een|ik|niet|ben|wat|maar|che|di|non|sono|ma|per|questo|anche|um|uma|eu|voce|nao|mas|isso|muito)(?![\p{L}])/giu;
@@ -688,24 +666,52 @@ function extTrLooksEnglish(t) {
     if (other > hits) return false;                       // „Me gusta la pizza”, „Ich bin hier”
     return words.length <= 3 ? hits * 2 >= words.length : hits / words.length >= 0.25;   // krótkie: „Was ist das?” to nie angielski
 }
-function extTrIsEnglish(sample, src) {
-    const s = String(src || 'auto').toLowerCase().replace(/^a\./, '').split('-')[0];
-    if (s && s !== 'auto' && s !== 'und') return s === 'en';
-    return extTrLooksEnglish(sample);
+// Kod języka dla Translatora Chrome albo '' (nie wiadomo → chmura, ona wykrywa język sama).
+function extTrSrcLang(sample, src) {
+    const kod = String(src || '').replace(/_/g, '-'), l = baza(kod);
+    if (l) return l === 'zh' && /-(hant|tw|hk|mo)\b/i.test(kod) ? 'zh-Hant' : l;
+    const t = String(sample || '');
+    if (extTrLooksEnglish(t)) return 'en';
+    const lit = (t.match(/\p{L}/gu) || []).length;
+    const ma = (re) => (t.match(re) || []).length / lit >= 0.3;   // wtrącone obce słowo nie zmienia języka
+    if (!lit) return '';
+    if (ma(/[\u3040-\u30ff\u4e00-\u9fff]/g)) return /[\u3040-\u30ff]/.test(t) ? 'ja' : 'zh';
+    if (ma(/[\uac00-\ud7a3]/g)) return 'ko';
+    if (ma(/\p{Script=Greek}/gu)) return 'el';
+    if (ma(/\p{Script=Hebrew}/gu)) return 'he';
+    if (ma(/\p{Script=Thai}/gu)) return 'th';
+    if (ma(/\p{Script=Cyrillic}/gu)) {   // tylko pewne litery: bułgarski, serbski itd. → chmura
+        if (/[їєґ]/i.test(t)) return 'uk';
+        if (/[ыэё]/i.test(t) && !/[^\P{Script=Cyrillic}а-яё]/iu.test(t)) return 'ru';
+    }
+    return '';
 }
-async function extTrNonEnCloudOn() {
-    try { const r = await chrome.storage.local.get('extTrNonEnCloud'); return r.extTrNonEnCloud !== false; } catch (e) { return true; }
+// Kto tłumaczy, gdy Chrome nie może: wybrany silnik sieciowy, a przy „lokalnym” — „Pozostałe języki tłumaczy” (też angielski bez pakietu).
+async function extTrOther() {
+    const o = await extTrOpts();
+    if (o.on) return o.engine;
+    try { return zywySilnik((await chrome.storage.local.get('extTrOtherEngine')).extTrOtherEngine) || 'bing'; } catch (e) { return 'bing'; }
 }
-// Silnik dla „lokalnego” (sieć wył.): 'lokalny-en' (angielski → Translator Chrome) albo 'bing'.
+const zywySilnik = (e) => (e === 'deepl' ? 'bing' : e);   // stary wybór DeepL
+// Silnik dla „lokalnego” (sieć wył.): 'lokalny:<język>' (Translator Chrome) albo wybór z Ustawień (extTrOtherEngine).
 async function extTrLocalEngine(sample, src) {
-    return ((await extTrNonEnCloudOn()) && extTrIsEnglish(sample, src)) ? 'lokalny-en' : 'bing';
+    let l = extTrSrcLang(sample, src);
+    if (!l) try {   // niemiecki, hiszpański…: krótkie zdania bywają niepewne i idą do chmury
+        const r = await chrome.i18n.detectLanguage(String(sample || ''));
+        if (r.isReliable && r.languages[0] && r.languages[0].percentage >= 70) l = baza(r.languages[0].language);
+    } catch (e) {}
+    if (l === 'en') return 'lokalny:en';
+    let tylkoEn = false;
+    try { tylkoEn = (await chrome.storage.local.get('extTrOnlyEnLocal')).extTrOnlyEnLocal === true; } catch (e) {}
+    return l && !tylkoEn ? 'lokalny:' + l : extTrOther();
 }
-// Translator Chrome en→pl w dokumencie offscreen (limit 20 s); '' tam, gdzie się nie udało.
-function extTrLocalEn(texts) {
+// Translator Chrome w dokumencie offscreen (limit 20 s); '' tam, gdzie się nie udało.
+function extTrChromeLocal(lang, texts, tgt) {
+    if (baza(lang) === baza(tgt)) return Promise.resolve(texts.slice());   // film w języku lektora
     return new Promise((resolve, reject) => {
         const tm = setTimeout(() => reject(new Error('Translator Chrome (offscreen) nie odpowiada')), 20000);
         try {
-            chrome.runtime.sendMessage({ target: 'offscreen', action: 'TR_LOCAL_EN', texts }, (resp) => {
+            chrome.runtime.sendMessage({ target: 'offscreen', action: 'TR_LOCAL', src: lang, texts, tgt }, (resp) => {
                 clearTimeout(tm);
                 if (chrome.runtime.lastError) { reject(new Error(chrome.runtime.lastError.message)); return; }
                 if (!resp || !resp.ok || !Array.isArray(resp.texts)) { reject(new Error((resp && resp.error) || 'Translator Chrome: brak odpowiedzi')); return; }
@@ -714,14 +720,15 @@ function extTrLocalEn(texts) {
         } catch (e) { clearTimeout(tm); reject(e); }
     });
 }
-// 'lokalny-en': najpierw Translator Chrome, kwestie bez wyniku (albo całość przy awarii) — Bing i dalej.
-async function extTrTranslateLocalEn(texts) {
+// 'lokalny:<język>': najpierw Translator Chrome, kwestie bez wyniku (albo całość, gdy nie ma pakietu) — chmura.
+async function extTrTranslateLocal(lang, src, texts, tgt) {
     let out = [];
-    try { out = await extTrLocalEn(texts); } catch (e) { console.warn('[LiveDub SW] Translator Chrome (angielski) niedostępny — Bing:', String((e && e.message) || e)); }
+    try { out = await extTrChromeLocal(lang, texts, tgt); } catch (e) { console.warn('[LiveDub SW] Translator Chrome (' + lang + ') niedostępny — chmura:', String((e && e.message) || e)); }
     const rest = [];
     texts.forEach((t, i) => { if (!out[i] && String(t || '').trim()) rest.push(i); });
     if (!rest.length) return { texts: out, engine: 'Translator Chrome' };
-    const r = await extTrTranslateBatchNet('en', rest.map((i) => texts[i]), 'bing');
+    const en = lang === 'en';
+    const r = await extTrTranslateBatchNet(en ? 'en' : src, rest.map((i) => texts[i]), await extTrOther(), tgt);
     rest.forEach((p, j) => { out[p] = r.texts[j] || ''; });
     return { texts: out, engine: rest.length === texts.length ? r.engine : 'Translator Chrome + ' + r.engine };
 }
@@ -777,10 +784,11 @@ async function extTrTranslateWithContext(pos, texts, brk, call) {
 }
 
 async function extTrTranslateBatch(src, texts, engineOpt, brk) {
-    const dict = texts.map((t) => extTrPhrase(t, src));
+    const tgt = await jezykLektora();
+    const dict = texts.map((t) => extTrPhrase(t, src, tgt));
     let mem = [];
     if (texts.some((t, i) => !dict[i] && String(t || '').trim())) {
-        try { mem = await cacheGetTexts(texts); } catch (e) { mem = []; }
+        try { mem = await cacheGetTexts(texts, tgt); } catch (e) { mem = []; }
     }
     const miss = [];
     texts.forEach((t, i) => { if (!dict[i] && !mem[i] && String(t || '').trim()) miss.push(i); });
@@ -788,25 +796,26 @@ async function extTrTranslateBatch(src, texts, engineOpt, brk) {
         const fromMem = texts.some((_, i) => !dict[i] && mem[i]);
         return { texts: texts.map((_, i) => dict[i] || mem[i] || ''), engine: (fromMem || !dict.some(Boolean)) ? 'pamięć' : 'słownik fraz' };
     }
-    const call = (list) => engineOpt === 'lokalny-en'   // [AGENT-EXP] 2026-10-15: angielski → Translator Chrome
-        ? extTrTranslateLocalEn(list)
-        : extTrTranslateBatchNet(src, list, engineOpt);
+    const lok = /^lokalny:(.+)$/.exec(engineOpt || '');   // [AGENT-EXP] 2026-12-27: Translator Chrome, zapas w chmurze
+    const call = (list) => lok
+        ? extTrTranslateLocal(lok[1], src, list, tgt)
+        : extTrTranslateBatchNet(src, list, engineOpt, tgt);
     // [AGENT-EXP] 2026-10-17: z kontekstem (bloki do pauzy); gdy coś pójdzie źle — po staremu, pojedynczo
     const r = (miss.length > 1 && await extTrContextOn())
         ? await extTrTranslateWithContext(miss, texts, brk, call).catch(() => call(miss.map((i) => texts[i])))
         : await call(miss.map((i) => texts[i]));
     const out = texts.map((_, i) => dict[i] || mem[i] || '');
     miss.forEach((p, j) => { out[p] = r.texts[j] || ''; });
-    cachePutTexts(miss.map((p, j) => [texts[p], r.texts[j]])).catch(() => {});
+    cachePutTexts(miss.map((p, j) => [texts[p], r.texts[j]]), tgt).catch(() => {});
     return { texts: out, engine: r.engine };
 }
 
-async function extTrTranslateBatchNet(src, texts, engineOpt) {
+async function extTrTranslateBatchNet(src, texts, engineOpt, tgt) {
     // [AGENT-EXP] wybrany silnik najpierw, potem pozostałe (extTrEngineOrder); sukces kasuje licznik awarii
     let lastErr = null;
-    for (const engine of await extTrEngineOrder(engineOpt)) {
+    for (const engine of await extTrEngineOrder(engineOpt, tgt)) {
         try {
-            const out = await extTrEngineCall(engine, src || 'en', 'pl', texts);
+            const out = await extTrEngineCall(engine, src || 'en', tgt, texts);
             extTrFailCount[engine] = 0;
             return { texts: out, engine };
         } catch (e) {
@@ -844,7 +853,7 @@ async function extTrOpts() {
         const r = await chrome.storage.local.get(['extTrOn', 'extTrEngine', 'extTrChunk', 'extTrInterval']);
         return {
             on: r.extTrOn === true,
-            engine: typeof r.extTrEngine === 'string' ? r.extTrEngine : 'rotacja',
+            engine: typeof r.extTrEngine === 'string' ? zywySilnik(r.extTrEngine) : 'rotacja',
             chunk: typeof r.extTrChunk === 'string' ? r.extTrChunk : 'mieszane',
             interval: typeof r.extTrInterval === 'string' ? r.extTrInterval : '30s'
         };
@@ -864,7 +873,7 @@ async function extTrJobPush(jobId, tabId, lang, items) {
     }
     (items || []).forEach((it) => {
         if (it && typeof it.idx === 'number' && typeof it.text === 'string' && it.text.trim()) {
-            job.queue.push({ idx: it.idx, text: it.text });
+            job.queue.push({ idx: it.idx, text: it.text, brk: it.brk });
         }
     });
     extTrJobPump(jobId);
@@ -892,7 +901,7 @@ async function extTrJobPump(jobId) {
     const chunk = extTrJobTakeChunk(job);
     if (!chunk.length) { job.busy = false; return; }
     try {
-        const r = await extTrTranslateBatch(job.lang, chunk.map((c) => c.text), job.engineOpt);
+        const r = await extTrTranslateBatch(job.lang, chunk.map((c) => c.text), job.engineOpt, chunk.map((c) => c.brk));   // [AGENT-EXP] 2026-12-27: brk = pauzy (kontekst)
         chunk.forEach((c, i) => {
             try {
                 chrome.tabs.sendMessage(job.tabId,
@@ -921,17 +930,14 @@ async function extTrJobPump(jobId) {
 // Lista kwestii z automatycznie pobranych napisów (auto_subs.js). Silnik z ustawień;
 // gdy tłumaczenie sieciowe jest wyłączone (lokalny) — silnik sieciowy, bo lokalny Translator
 // nie działa w service workerze. [AGENT-EXP] Bing zamiast Google: w 🏁 wyścigu ~0,2 s wobec ~1 s
-// na nową kwestię; gdy Bing padnie, idą Google i DeepL (extTrEngineOrder).
+// na nową kwestię; gdy Bing padnie, idą Google (extTrEngineOrder).
 async function extTrTranslateList(src, texts, preferLocal, brk) {   // [AGENT-EXP] brk: pauzy (kontekst)
     const o = await extTrOpts();
     const list = (texts || []).map((t) => String(t || ''));
-    // [AGENT-EXP] 2026-10-15: „lokalny” — angielskie napisy Translatorem Chrome, inne Bingiem
-    let engine = o.on ? o.engine : await extTrLocalEngine(list.slice(0, 40).join('\n'), src);
-    // [AGENT-EXP] 2026-10-17: napisy Łowcy (preferLocal) — angielskie ZAWSZE lokalnym Translatorem Chrome,
-    // także gdy w ustawieniach wybrano silnik sieciowy; inne języki — silnik z ustawień (lokalny umie tylko en→pl)
-    if (preferLocal && extTrIsEnglish(list.slice(0, 40).join('\n'), src)) engine = 'lokalny-en';
+    // [AGENT-EXP] 2026-12-21: całe napisy (preferLocal) — najpierw Translator Chrome także przy wybranym silniku sieciowym
+    const engine = (o.on && !preferLocal) ? o.engine : await extTrLocalEngine(list.slice(0, 40).join('\n'), src);
     const r = await extTrTranslateBatch(src || 'auto', list, engine, Array.isArray(brk) && brk.length === list.length ? brk : null);
-    return (r && r.texts) || [];
+    return r;   // { texts, engine }
 }
 
 // Jedna kwestia na żywo (strony bez gotowego pliku napisów, np. iq.com, 🅾 OCR) — wybrany silnik, język wykrywany.
@@ -939,13 +945,12 @@ async function extTrTranslateList(src, texts, preferLocal, brk) {   // [AGENT-EX
 // a przy „lokalnym” (sieć wył.) Bing — wcześniej rotacja z niedziałającym Bingiem i DeepL po angielsku.
 // Zwraca { text, engine } — kto naprawdę przetłumaczył (pokazywane w okienku OCR).
 async function extTrTranslateLive(text, engine) {
-    // [AGENT-EXP] 2026-10-17: OCR „Tłumaczy: tylko lokalny” — Translator Chrome (offscreen, en→pl), BEZ zapasu w sieci
+    // [AGENT-EXP] 2026-10-17: OCR „Tłumaczy: tylko lokalny” — Translator Chrome (offscreen, angielski), BEZ zapasu w sieci
     if (engine === 'lokalny') {
-        const out = await extTrLocalEn([String(text || '')]);
+        const out = await extTrChromeLocal('en', [String(text || '')], await jezykLektora());
         return { text: (out && out[0]) || '', engine: 'Translator Chrome' };
     }
     const o = await extTrOpts();
-    // [AGENT-EXP] 2026-10-15: „lokalny” — angielska kwestia Translatorem Chrome, inna Bingiem
     const eng = engine || (o.on ? o.engine : await extTrLocalEngine(String(text || ''), 'auto'));
     const r = await extTrTranslateBatch('auto', [String(text || '')], eng);
     return { text: (r && r.texts && r.texts[0]) || '', engine: (r && r.engine) || eng };
@@ -955,11 +960,10 @@ async function extTrTranslateLive(text, engine) {
 // (czysty czas usługi). Wywoływane z okienka OCR (EXT_TR_RACE_ONE).
 async function extTrRaceOne(engine, text) {
     const t0 = Date.now();
-    const q = [String(text || '')];
+    const q = [String(text || '')], tgt = kodDla(engine, await jezykLektora());
     let out;
-    if (engine === 'google') out = await extTrGoogleGtx('auto', 'pl', q);
-    else if (engine === 'bing') out = (await extTrMicrosoftBatchOn()) ? await extTrBingBatch('auto', 'pl', q) : await extTrBing('auto', 'pl', q);
-    else if (engine === 'deepl') out = await extTrDeepl('auto', 'pl', q);
+    if (engine === 'google') out = await extTrGoogleGtx('auto', tgt, q);
+    else if (engine === 'bing') out = (await extTrMicrosoftBatchOn()) ? await extTrBingBatch('auto', tgt, q) : await extTrBing('auto', tgt, q);
     else throw new Error('nieznany silnik: ' + engine);
     return { text: String((out && out[0]) || '').trim(), ms: Date.now() - t0 };
 }
@@ -970,4 +974,4 @@ function extTrJobCancel(jobId) {
     extTrJobs.delete(jobId);
 }
 
-export { extTrJobPush, extTrJobCancel, gtabTranslateText, extTrTranslateLive, extTrTranslateList, extTrRaceOne }; // [AGENT-EXP] extTrRaceOne
+export { extTrTranslateBatchNet, extTrBingBatch, extTrJobPush, extTrJobCancel, gtabTranslateText, extTrTranslateLive, extTrTranslateList, extTrRaceOne }; // [AGENT-EXP] extTrRaceOne

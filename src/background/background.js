@@ -1,4 +1,8 @@
-import { extTrJobPush, extTrJobCancel, gtabTranslateText, extTrTranslateLive, extTrTranslateList, extTrRaceOne } from './ext_net.js'; // [AGENT-EXP] extTrRaceOne
+import { extTrTranslateBatchNet, extTrBingBatch, extTrJobPush, extTrJobCancel, gtabTranslateText, extTrTranslateLive, extTrTranslateList, extTrRaceOne } from './ext_net.js'; // [AGENT-EXP] extTrRaceOne
+import { jezykLektora, domyslnyJezyk, baza, umie, kodDla } from '../lang/jezyki.js';   // [AGENT-EXP] 2026-12-26: 🌍 język lektora
+import { ustawJezyk } from '../lang/ustaw.js';
+import { przygotujMenu } from '../lang/menu.js';
+import { initCzytaj, TXT } from './czytaj_tekst.js'; // [AGENT-EXP] 2026-12-26: 📖 zaznaczenie / wklejony tekst
 import { cacheGetVideo, cachePutVideo, cacheDelVideo, cacheStats, cacheClear } from './subs_cache.js';   // [AGENT-EXP] 2026-11-26: cacheDelVideo
 import { subsDbSearch, subsDbGet } from './subs_db.js';
 import '../../assets/domain_lists.js'; // [FIX 2026-11-02] 📋 wspólne listy domen → globalThis.__LektorDomains
@@ -292,15 +296,46 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 // pierwsza kwestia do przeczytania (callOffscreen → ensureOffscreen). Bez lektora nic nie działa w tle.
 
 // [VOX] 2026-10-20: Supertonic (silnik z VoxNemesis) — wartości ze storage z domyślnymi i walidacją.
-const SUPERTONIC_VOICES = ['Supertonic M1', 'Supertonic M2', 'Supertonic F1', 'Supertonic F2'];
+const SUPERTONIC_VOICES = ['M1', 'M2', 'M3', 'M4', 'M5', 'F1', 'F2', 'F3', 'F4', 'F5'].map((x) => 'Supertonic ' + x);
 function supertonicSettings(items) {
     const steps = Math.round(Number(items.supertonicSteps));
     return {
-        supertonicVoice: SUPERTONIC_VOICES.indexOf(items.supertonicVoice) >= 0 ? items.supertonicVoice : 'Supertonic M1',
+        supertonicVoice: SUPERTONIC_VOICES.indexOf(items.supertonicVoice) >= 0 || /^Supertonic moj~/.test(items.supertonicVoice) ? items.supertonicVoice : 'Supertonic M1',
         supertonicSteps: Number.isFinite(steps) && steps >= 1 && steps <= 20 ? steps : 4,
         engineBackend: (items.engineBackend === 'gpu' || items.engineBackend === 'igpu') ? items.engineBackend : 'cpu'
     };
 }
+
+// [AGENT-EXP] 2026-12-26: 🌍 język lektora: popup → JEZYK_USTAW; pierwsza instalacja → język przeglądarki. Dotychczasowy użytkownik (aktualizacja) zostaje przy polskim.
+async function maGlosPrzegladarki(lang) {
+    for (let i = 0; i < 3; i++) {   // głosy sieciowe Google dochodzą dopiero po chwili
+        const r = await callOffscreen({ action: 'BROWSER_TTS_VOICES', lang }, 20).catch(() => null);
+        if (r && r.voices && r.voices.some((v) => baza(v.lang) === baza(lang))) return true;
+        await sleep(700);
+    }
+    return false;
+}
+// Bing tablicą: każdy tekst osobno (sklejone w jeden blok krótkie napisy mieszały się ze sobą)
+const menuJezyk = () => przygotujMenu((teksty, lang) => (umie('bing', lang) ? extTrBingBatch('en', kodDla('bing', lang), teksty) : Promise.reject())
+    .catch(async () => (await extTrTranslateBatchNet('en', teksty, 'google', lang)).texts)
+    , Object.values(TXT).map((x) => x[1])).catch((e) => console.warn('[Multilektor SW] menu w innym języku:', e));
+menuJezyk();
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (!msg || msg.action !== 'JEZYK_USTAW') return;
+    ustawJezyk(msg.lang, maGlosPrzegladarki).then(() => sendResponse({ ok: true }), (e) => sendResponse({ ok: false, error: (e && e.message) || String(e) }));
+    return true;
+});
+chrome.runtime.onInstalled.addListener(async (d) => {
+    if (d.reason !== 'install' || (await chrome.storage.local.get('lektorLang')).lektorLang) return;
+    const lang = domyslnyJezyk(chrome.i18n.getUILanguage(), await chrome.i18n.getAcceptLanguages());
+    if (lang !== 'pl') await ustawJezyk(lang, maGlosPrzegladarki);
+});
+chrome.storage.onChanged.addListener((ch, area) => {
+    if (area !== 'local') return;
+    if (ch.uiLang || ch.lektorLang) menuJezyk();
+    // nowy język = dokument lektora od nowa (głosy, cenzor, tłumacz Chrome); przeczyta ustawienia ze storage
+    if (ch.lektorLang) hasOffscreen().then((jest) => { if (jest) return TTS_ROUTES.TTS_RESTART_OFFSCREEN(); }).catch(() => {});
+});
 
 // [VOX] Stan / restart silnika Supertonic dla popupu i strony Ustawień.
 // Status NIE tworzy dokumentu lektora (popup pyta co 2 s) — brak dokumentu = silnik nie działa.
@@ -310,7 +345,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     (async () => {
         try {
             if (msg.action === 'BROWSER_TTS_VOICES') {   // [AGENT-EXP] 2026-10-21: 🗣 głosy przeglądarki dla popupu
-                const r = await callOffscreen({ action: 'BROWSER_TTS_VOICES' }, 20);
+                const r = await callOffscreen({ action: 'BROWSER_TTS_VOICES', lang: await jezykLektora() }, 20);
                 sendResponse(r || { ok: false, voices: [] });
                 return;
             }
@@ -360,7 +395,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.action === 'GET_TTS_SETTINGS') {
         // [AGENT-EXP] 2026-10-16 — przekazuje wybór Sherpa/Matcha do dokumentu offscreen.
         // [AGENT-EXP] Przekaż wybór silnika i lokalnych głosów także przy starcie dokumentu offscreen.
-        chrome.storage.local.get(['tempoMode', 'tempoMin', 'tempoMax', 'autoCatchup', 'readToEnd', 'compressor', 'liveBufTTLDays', 'ttsVolume', 'piperSpeed', 'offlineVoice', 'customVoice', 'builtinVoiceRemoved', 'censorEnabled', 'censorMode', 'censorCustomWords', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'phononVoice', 'matchaVoice', 'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'serverUrl', 'serverVoice', 'pronDict', 'shortenLong'], (items) => {
+        chrome.storage.local.get(['lektorLang', 'tempoMode', 'tempoMin', 'tempoMax', 'autoCatchup', 'readToEnd', 'compressor', 'liveBufTTLDays', 'pamiecNagranOn', 'ttsVolume', 'piperSpeed', 'offlineVoice', 'customVoice', 'builtinVoiceRemoved', 'censorEnabled', 'censorMode', 'censorCustomWords', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'phononVoice', 'neuttsVoice', 'matchaVoice', 'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'serverUrl', 'serverVoice', 'pronDict', 'pronOn', 'shortenLong'], (items) => {
             sendResponse({
                 settings: {
                     tempoMode: ['A', 'B', 'C'].indexOf(items.tempoMode) >= 0 ? items.tempoMode : 'C', // OPTIONS-PAGE; [AGENT-EXP] 2026-12-05 domyślnie C
@@ -369,22 +404,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                     readToEnd: !!items.readToEnd,   // [AGENT-EXP] 2026-10-22: czytaj zawsze do końca
                     compressor: !!items.compressor,
                     liveBufTTLDays: Number(items.liveBufTTLDays) || 0,
+                    pamiecNagranOn: items.pamiecNagranOn !== false,   // [AGENT-EXP] 2026-12-27: nagrania na dysk
                     ttsVolume: items.ttsVolume === undefined ? 100 : items.ttsVolume,
                     piperSpeed: Number(items.piperSpeed) || 1,
-                    ttsEngine: ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'server', 'supertonic', 'browser'].indexOf(items.ttsEngine) >= 0 ? items.ttsEngine : 'matcha',   // [AGENT-EXP] 2026-10-24: domyślnie Matcha 🌐
+                    ttsEngine: ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'neutts', 'server', 'supertonic', 'browser'].indexOf(items.ttsEngine) >= 0 ? items.ttsEngine : 'matcha',   // [AGENT-EXP] 2026-10-24: domyślnie Matcha 🌐
                     tts2Voice: typeof items.tts2Voice === 'string' ? items.tts2Voice : '',
                     audio8Voice: typeof items.audio8Voice === 'string' ? items.audio8Voice : 'default',
                     pocketVoice: typeof items.pocketVoice === 'string' && items.pocketVoice ? items.pocketVoice : 'ref',   // [AGENT-EXP]
                     omnivoiceVoice: typeof items.omnivoiceVoice === 'string' ? items.omnivoiceVoice : 'male, young adult, moderate pitch',   // [AGENT-EXP] OmniVoice ('' = losowy)
                     kokoroVoice: typeof items.kokoroVoice === 'string' && items.kokoroVoice ? items.kokoroVoice : 'pm_mateusz',   // [AGENT-EXP] 2026-10-27 Kokoro
+                    neuttsVoice: typeof items.neuttsVoice === 'string' && items.neuttsVoice ? items.neuttsVoice : 'web:moj_glos',   // [AGENT-EXP] 2026-12-25 NeuTTS
                     phononVoice: typeof items.phononVoice === 'string' && items.phononVoice ? items.phononVoice : 'default',   // [AGENT-EXP] 2026-12-18 Phonon
                     serverUrl: typeof items.serverUrl === 'string' && items.serverUrl ? items.serverUrl : 'ws://127.0.0.1:9000',   // [FIX 2026-11-02] Serwer lokalny — własny adres
                     serverVoice: typeof items.serverVoice === 'string' ? items.serverVoice : '',
                     pronDict: typeof items.pronDict === 'string' ? items.pronDict : '',   // [FIX 2026-11-02] 🗣 słownik wymowy
+                    pronOn: items.pronOn !== false,   // [AGENT-EXP] 2026-12-27: wyłącznik słownika, lista zostaje
                     shortenLong: items.shortenLong === true,   // [FIX 2026-11-02] ✂ skracanie za długich kwestii (AI)
                     matchaVoice: typeof items.matchaVoice === 'string' && items.matchaVoice ? items.matchaVoice : 'web:male_voxcpm_4:elegancki',   // [AGENT-EXP] 2026-10-17 Matcha: głos z VOICES serwer_matcha.py; 2026-10-24: domyślnie w przeglądarce (matcha_web)
                     ...supertonicSettings(items),   // [VOX] Supertonic: głos, jakość, CPU/GPU
                     browserVoice: typeof items.browserVoice === 'string' ? items.browserVoice : '',   // [AGENT-EXP] 2026-10-21: 🗣 głos przeglądarki
+                    lektorLang: items.lektorLang || 'pl',   // [AGENT-EXP] 2026-12-26
                     offlineVoice: SHERPA_VOICE,
                     customVoice: (items.customVoice && typeof items.customVoice === 'object') ? items.customVoice : null,
                     builtinVoiceRemoved: !!items.builtinVoiceRemoved,
@@ -411,6 +450,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.readToEnd) patch.readToEnd = changes.readToEnd.newValue;   // [AGENT-EXP] 2026-10-22
     if (changes.compressor) patch.compressor = changes.compressor.newValue;
     if (changes.liveBufTTLDays) patch.liveBufTTLDays = changes.liveBufTTLDays.newValue;
+    if (changes.pamiecNagranOn) patch.pamiecNagranOn = changes.pamiecNagranOn.newValue !== false;   // [AGENT-EXP] 2026-12-27
     if (changes.ttsVolume) patch.ttsVolume = changes.ttsVolume.newValue;
     if (changes.piperSpeed) patch.piperSpeed = changes.piperSpeed.newValue;
     if (changes.ttsEngine) patch.ttsEngine = changes.ttsEngine.newValue;
@@ -421,15 +461,19 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.pocketVoice) patch.pocketVoice = changes.pocketVoice.newValue;   // [AGENT-EXP] Pocket-TTS-PL
     if (changes.omnivoiceVoice) patch.omnivoiceVoice = changes.omnivoiceVoice.newValue;   // [AGENT-EXP] OmniVoice
     if (changes.kokoroVoice) patch.kokoroVoice = changes.kokoroVoice.newValue;   // [AGENT-EXP] 2026-10-27 Kokoro
+    if (changes.neuttsVoice) patch.neuttsVoice = changes.neuttsVoice.newValue;   // [AGENT-EXP] 2026-12-25 NeuTTS
     if (changes.phononVoice) patch.phononVoice = changes.phononVoice.newValue;   // [AGENT-EXP] 2026-12-18 Phonon
     if (changes.serverUrl) patch.serverUrl = changes.serverUrl.newValue;   // [FIX 2026-11-02] Serwer lokalny — własny adres
     if (changes.serverVoice) patch.serverVoice = changes.serverVoice.newValue;
     if (changes.pronDict) patch.pronDict = changes.pronDict.newValue || '';   // [FIX 2026-11-02]
+    if (changes.pronOn) patch.pronOn = changes.pronOn.newValue !== false;   // [AGENT-EXP] 2026-12-27
     if (changes.shortenLong) patch.shortenLong = changes.shortenLong.newValue === true;
     if (changes.matchaVoice) patch.matchaVoice = changes.matchaVoice.newValue;   // [AGENT-EXP] Matcha-TTS-PL
     if (changes.matchaWokoder) patch.matchaWokoder = changes.matchaWokoder.newValue;
     if (changes.matchaWorkery) patch.matchaWorkery = changes.matchaWorkery.newValue;
+    if (changes.neuttsWorkery) patch.neuttsWorkery = changes.neuttsWorkery.newValue;   // [AGENT-EXP] 2026-12-25
     if (changes.phononTemp) patch.phononTemp = changes.phononTemp.newValue;   // 2026-12-18 Phonon: ekspresja
+    if (changes.phononSprzet) patch.phononSprzet = changes.phononSprzet.newValue || 'cpu';   // [AGENT-EXP] 2026-12-27: procesor / karta
     if (changes.phononWatki) patch.phononWatki = changes.phononWatki.newValue;   // [AGENT-EXP] 2026-12-18 Phonon 🌐   // [AGENT-EXP] 2026-12-18   // [AGENT-EXP] 2026-12-09: Vocos / HiFi-GAN
     if (changes.matchaWebTryb) patch.matchaWebTryb = changes.matchaWebTryb.newValue;   // [AGENT-EXP] 2026-10-24: wariant Matcha 🌐
     if (changes.supertonicVoice) patch.supertonicVoice = changes.supertonicVoice.newValue;   // [VOX] Supertonic
@@ -473,11 +517,12 @@ fileSubsDropIf((f) => !f.page);
 async function fileSubsFor(url) {
     if (!url) return null;
     const key = fileSubsPageKey(url);
-    const r = await chrome.storage.local.get(['fileSubs', 'fileSubsMem']);
+    const r = await chrome.storage.local.get(['fileSubs', 'fileSubsMem', 'lektorLang']);
+    const dobry = (x) => (x && x.tgt && x.tgt !== (r.lektorLang || 'pl') ? null : x);   // [AGENT-EXP] 2026-12-26: przetłumaczone na inny język — nie
     const f = r.fileSubs;
-    if (f && f.page && fileSubsPageKey(f.page) === key) return f;
+    if (f && f.page && fileSubsPageKey(f.page) === key) return dobry(f);
     const mem = r.fileSubsMem && typeof r.fileSubsMem === 'object' ? r.fileSubsMem : {};
-    return mem[key] || null;
+    return dobry(mem[key]) || null;
 }
 // nowy plik → do pamięci filmów (najstarsze wypadają)
 chrome.storage.onChanged.addListener((ch, area) => {
@@ -486,7 +531,7 @@ chrome.storage.onChanged.addListener((ch, area) => {
     if (!f || !f.page || !Array.isArray(f.cues) || !f.cues.length) return;
     chrome.storage.local.get('fileSubsMem').then((r) => {
         const mem = r.fileSubsMem && typeof r.fileSubsMem === 'object' ? r.fileSubsMem : {};
-        mem[fileSubsPageKey(f.page)] = { name: f.name, cues: f.cues, loadedAt: f.loadedAt || Date.now(), page: f.page, dur: f.dur || 0 };   // [AGENT-EXP] 2026-11-06: dur — długość filmu (kontrola przy wczytywaniu z pamięci)
+        mem[fileSubsPageKey(f.page)] = { name: f.name, tgt: f.tgt, cues: f.cues, loadedAt: f.loadedAt || Date.now(), page: f.page, dur: f.dur || 0 };   // [AGENT-EXP] 2026-11-06: dur — długość filmu (kontrola przy wczytywaniu z pamięci)
         const keys = Object.keys(mem).sort((a, b) => (mem[b].loadedAt || 0) - (mem[a].loadedAt || 0));
         keys.slice(FILE_MEM_MAX).forEach((k) => { delete mem[k]; });
         return chrome.storage.local.set({ fileSubsMem: mem });
@@ -599,7 +644,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if ((msg.action === 'TTS_PRELOAD' || msg.action === 'TTS_PLAY') && msg.id != null) msg = { ...msg, id: ttsCacheId(msg, _sender) };   // [AGENT-EXP]
     if (msg.action === 'TTS_PLAY' && _sender && _sender.tab) narratorTabNote(_sender.tab.id);   // [FIX 2026-11-02] adresaci TTS_QUEUE_IDLE
     // [FIX 2026-11-02] pauza / czyszczenie ze strony niosą kartę — offscreen pomija je, gdy czyta inna karta
-    if ((msg.action === 'TTS_PAUSE' || msg.action === 'TTS_CLEAR_BUFFER') && _sender && _sender.tab && _sender.tab.id != null) msg = { ...msg, tab: String(_sender.tab.id) };
+    if ((msg.action === 'TTS_PAUSE' || msg.action === 'TTS_CLEAR_BUFFER' || msg.action === 'TTS_RESUME') && _sender && _sender.tab && _sender.tab.id != null) msg = { ...msg, tab: String(_sender.tab.id) };
     if (msg.action === 'OFFSCREEN_READY') {
         sendResponse({ status: 'ok' });
         return true;
@@ -607,7 +652,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
     const route = Object.hasOwn(TTS_ROUTES, msg.action) ? TTS_ROUTES[msg.action] : null;   // nie metody Object.prototype
     if (!route) return;
-    route(msg).then(sendResponse, (err) => {
+    (msg.action === 'TTS_PLAY' ? jednaKarta(msg, _sender).then((czyta) => (czyta ? route(msg) : { status: 'other-tab' })) : route(msg)).then(sendResponse, (err) => {
         console.error('[Multilektor SW] mowa:', err);
         sendResponse({ status: 'error', error: (err && err.message) || String(err) });
     });
@@ -616,10 +661,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // [AGENT-EXP] 2026-10-21: router mowy napisany od nowa (Multilektor). Każde zlecenie dla dokumentu lektora dostaje
 // aktualny silnik i głosy ze storage — pierwsza kwestia po zmianie ustawienia trafia od razu do właściwego silnika.
-const TTS_KEYS = ['engine', 'piperSpeed', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'phononVoice', 'matchaVoice', 'serverUrl', 'serverVoice',
-    'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'matchaWebTryb', 'matchaWokoder', 'matchaWorkery', 'phononWatki', 'phononTemp', 'lookaheadMin'];   // [AGENT-EXP] 2026-12-18: + phononWatki   // [AGENT-EXP] 2026-12-18: matchaWorkery
+const TTS_KEYS = ['engine', 'piperSpeed', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'phononVoice', 'neuttsVoice', 'matchaVoice', 'serverUrl', 'serverVoice',
+    'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'matchaWebTryb', 'matchaWokoder', 'matchaWorkery', 'neuttsWorkery', 'phononWatki', 'phononSprzet', 'phononTemp', 'lookaheadMin'];   // [AGENT-EXP] 2026-12-18: + phononWatki   // [AGENT-EXP] 2026-12-18: matchaWorkery
       // [AGENT-EXP] 2026-10-25: lookaheadMin → bramka zapasu   // [AGENT-EXP] 2026-10-24: matchaWebTryb
-const TTS_ENGINES = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'server', 'supertonic', 'browser'];
+const TTS_ENGINES = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'neutts', 'server', 'supertonic', 'browser'];
 const str = (v, dflt, allowEmpty) => (typeof v === 'string' && (allowEmpty || v) ? v : dflt);
 async function ttsEngineFields(withSpeed) {
     const s = await chrome.storage.local.get(TTS_KEYS);
@@ -631,6 +676,7 @@ async function ttsEngineFields(withSpeed) {
         pocketVoice: str(s.pocketVoice, 'ref'),
         omnivoiceVoice: str(s.omnivoiceVoice, 'male, young adult, moderate pitch', true),   // '' = losowy
         kokoroVoice: str(s.kokoroVoice, 'pm_mateusz'),   // [AGENT-EXP] 2026-10-27 Kokoro
+        neuttsVoice: str(s.neuttsVoice, 'web:moj_glos'),   // [AGENT-EXP] 2026-12-25 NeuTTS
         phononVoice: str(s.phononVoice, 'default'),   // [AGENT-EXP] 2026-12-18 Phonon
         serverUrl: str(s.serverUrl, 'ws://127.0.0.1:9000'),   // [FIX 2026-11-02] Serwer lokalny — własny adres
         serverVoice: str(s.serverVoice, '', true),
@@ -640,6 +686,8 @@ async function ttsEngineFields(withSpeed) {
         matchaWokoder: s.matchaWokoder === 'hifigan' ? 'hifigan' : 'vocos',   // [AGENT-EXP] 2026-12-09: domyślnie Vocos
         matchaWorkery: Number(s.matchaWorkery) || 2,   // [AGENT-EXP] 2026-12-18: ile workerów Matchy 🌐
         phononWatki: Number(s.phononWatki) || 4,
+        phononSprzet: str(s.phononSprzet, 'cpu'),
+        neuttsWorkery: Number(s.neuttsWorkery) || 1,   // [AGENT-EXP] 2026-12-25: ile workerów NeuTTS 🌐
         phononTemp: Number(s.phononTemp) || 0.9,   // 2026-12-18 Phonon: ekspresja (temperatura)   // [AGENT-EXP] 2026-12-18: wątki Phonon 🌐
         matchaWebTryb: s.matchaWebTryb === 'cpu_fp32' ? 'cpu_fp32' : 'kombi',   // [AGENT-EXP] 2026-10-24: wariant Matcha 🌐
         lookaheadMin: Number.isFinite(Number(s.lookaheadMin)) && s.lookaheadMin !== undefined ? Number(s.lookaheadMin) : 3   // [AGENT-EXP] 2026-10-25: suwak zapasu dla bramki w offscreen
@@ -647,12 +695,33 @@ async function ttsEngineFields(withSpeed) {
     if (withSpeed) f.piperSpeed = Number(s.piperSpeed) || 1;
     return f;
 }
+// [AGENT-EXP] 2026-12-27: 🗂️ „Tylko jedna karta naraz” — jedna bramka dla wszystkich stron (dawniej skrypt YouTube uciszał drugą kartę tylko do
+// jej następnego zdania). Czyta karta, którą oglądasz; karta w tle dopiero, gdy film w tamtej stanie i minie 10 s ciszy.
+// noSkip (dyktowanie), OCR i strony rozszerzenia (test, 🎧 film w karcie) czytają zawsze.
+const jedna = { karta: null, at: 0 };
+async function jednaKarta(msg, sender) {
+    const tab = sender && sender.tab;
+    if (!tab || msg.noSkip || ocrOnly() || /^chrome-extension:/.test(sender.url || '')) return true;
+    if (jedna.karta != null && jedna.karta !== tab.id && (await chrome.storage.local.get('singleTabMode')).singleTabMode !== false) {
+        const stara = await chrome.tabs.get(jedna.karta).catch(() => null);
+        if (stara && (stara.audible || Date.now() - jedna.at < 10000)) {
+            const [przod] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+            if (!przod || przod.id !== tab.id) return false;
+            if (jedna.karta === stara.id) await TTS_ROUTES.TTS_CLEAR_BUFFER({ action: 'TTS_CLEAR_BUFFER', tab: String(stara.id) });
+        }
+    }
+    jedna.karta = tab.id; jedna.at = Date.now();
+    return true;
+}
 const TTS_ROUTES = {
     async TTS_RESTART_OFFSCREEN() {
         try { await chrome.offscreen.closeDocument(); } catch (_) { /* dokumentu nie było */ }
         await ensureOffscreen();
         return { status: 'restarted' };
     },
+    async MODEL_POBIERZ(msg) { await waitForOffscreen(50, false); return sendOffscreen(msg); },   // [AGENT-EXP] 2026-12-26
+    async PHONON_STAN(msg) { return (await hasOffscreen()) ? sendOffscreen(msg) : {}; },
+    async TTS_TEST_STAN(msg) { return (await hasOffscreen()) ? sendOffscreen(msg) : {}; },   // [AGENT-EXP] 2026-12-27: test lektora
     async INIT_TTS(msg) { return callOffscreen({ ...msg, ...(await ttsEngineFields()) }); },
     async CLEAR_CACHE(msg) { return callOffscreen({ ...msg, ...(await ttsEngineFields()) }); },
     async TTS_PRELOAD(msg) {
@@ -672,8 +741,12 @@ const TTS_ROUTES = {
     // w ~1 s — YouTube wysyła je często, więc dokument był zabijany w kółko (serwery TTS widziały
     // zerwane połączenie 1001, nagrania do przodu przepadały). Nie ma dokumentu = nie ma czego czyścić.
     async TTS_PAUSE(msg) { if (await hasOffscreen()) sendOffscreen(msg).catch(() => {}); return { status: 'stopped' }; },
+    async TTS_RESUME(msg) { if (await hasOffscreen()) sendOffscreen(msg).catch(() => {}); return { status: 'ok' }; },   // [AGENT-EXP] 2026-12-27
     async TTS_CLEAR_BUFFER(msg) { if (await hasOffscreen()) sendOffscreen(msg).catch(() => {}); return { status: 'stopped' }; }
 };
+
+// [AGENT-EXP] 2026-12-26: 📖 czytanie zaznaczenia i wklejonego tekstu
+initCzytaj({ play: TTS_ROUTES.TTS_PLAY, sendOffscreen, hasOffscreen, ocrOnly, translate: (text) => extTrTranslateLive(text).then((r) => r.text) });
 
 // [FIX 2026-11-02] zamknięta karta, z której lektor właśnie czytał — kolejka tej karty przestaje grać
 // (wcześniej po zamknięciu karty lektor dokańczał jeszcze kilka zaległych kwestii). Inne karty: offscreen pomija.
@@ -996,7 +1069,7 @@ chrome.storage.onChanged.addListener((ch, area) => {
         chrome.storage.local.get('lowcaGui').then((r) => { if (r && r.lowcaGui) ccStubSync(true, false); }).catch(() => {});
     }
 });
-const LOWCA_LEKTOR_FRAMES = ['assets/i18n_en.js', 'assets/i18n.js', 'assets/domain_lists.js', 'assets/options_hooks.js', 'assets/lektor_bar.js', 'assets/lektor_scheduler.js', 'assets/dom_content.js'];   // [FIX 2026-11-02] + wspólny harmonogram   // [AGENT-EXP] 2026-10-21: i18n — język paneli   // [AGENT-EXP] lektor_bar: 📊 pasek postępu
+const LOWCA_LEKTOR_FRAMES = ['assets/i18n_en.js', 'assets/i18n.js', 'assets/domain_lists.js', 'assets/options_hooks.js', 'assets/lektor_ui.js', 'assets/lektor_bar.js', 'assets/lektor_scheduler.js', 'assets/dom_content.js'];   // [FIX 2026-11-02] + wspólny harmonogram   // [AGENT-EXP] 2026-10-21: i18n — język paneli   // [AGENT-EXP] lektor_bar: 📊 pasek postępu
 const LOWCA_LEKTOR_TOP = ['assets/i18n_en.js', 'assets/i18n.js', 'assets/lektor-controls.js', 'assets/lektor-settings.js'];   // [AGENT-EXP] 2026-10-21
 // Serwisy z wbudowanym lektorem (manifest) — tam nic nie dokładamy.
 const LOWCA_BUILTIN = /(^|\.)(netflix\.com|youtube\.com|youtube-nocookie\.com|primevideo\.com|amazon\.com|iq\.com|iqiyi\.com|dailymotion\.com|dai\.ly|rumble\.com|viki\.com|wetv\.vip|bilibili\.com|bilibili\.tv|hbomax\.com|max\.com)$/;   // [AGENT-EXP] 2026-11-06: HBO Max ma lektora w manifeście (jak Netflix) — bez dokładania z Łowcy
@@ -1006,7 +1079,7 @@ const LOWCA_BUILTIN = /(^|\.)(netflix\.com|youtube\.com|youtube-nocookie\.com|pr
 // (lowcaSites, 📌 źródło, lowcaEnsureLektor, lista domen). Reguła zostaje pusta; wpisz domenę, by znów ją zablokować.
 const LOWCA_CENSOR_ONLY = /(?!)/;
 
-const LOWCA_SCRIPT_IDS = ['lowca-auto-isolated', 'lowca-auto-main', 'lowca-auto-lektor', 'lowca-auto-top', 'lowca-auto-cenzor-main', 'lowca-auto-cenzor-bridge'];   // [AGENT-EXP] 2026-10-25: + 🤐 cenzor
+const LOWCA_SCRIPT_IDS = ['lowca-auto-isolated', 'lowca-auto-main', 'lowca-auto-main-jezyk', 'lowca-auto-lektor', 'lowca-auto-top', 'lowca-auto-cenzor-main', 'lowca-auto-cenzor-bridge'];   // [AGENT-EXP] 2026-10-25: + 🤐 cenzor
 
 function lowcaHostOf(url) {
     try {
@@ -1076,7 +1149,9 @@ async function lowcaSyncScriptsNow() {
         if (!allM.length) return;
         const scripts = [
             { id: 'lowca-auto-isolated', js: LOWCA_ISOLATED, matches: allM, allFrames: true, runAt: 'document_start' },
-            { id: 'lowca-auto-main', js: ['assets/i18n_en.js', 'assets/i18n.js', 'assets/lowca_napisow.js'], world: 'MAIN', matches: allM, allFrames: true, runAt: 'document_start' },
+            { id: 'lowca-auto-main', js: ['assets/lowca_napisow.js'], world: 'MAIN', matches: allM, allFrames: true, runAt: 'document_start' },
+            // [AGENT-EXP] 2026-12-27: osobno i później — ten sam plik w tym samym runAt Chrome wstrzykuje raz, tylko do jednego świata (panel Łowcy był zawsze po polsku)
+            { id: 'lowca-auto-main-jezyk', js: ['assets/i18n_en.js', 'assets/i18n.js'], world: 'MAIN', matches: allM, allFrames: true, runAt: 'document_end' },
             { id: 'lowca-auto-lektor', js: LOWCA_LEKTOR_FRAMES, matches: allM, allFrames: true, runAt: 'document_idle' },
             // [AGENT-EXP] 2026-10-25: 🤐 cenzor na stronach Łowcy — wycisza z napisów lektora (dom_content.js → cenzor_main.js)
             { id: 'lowca-auto-cenzor-main', js: ['assets/censor.js', 'assets/pmt_mute_timer.js', 'assets/cenzor_main.js'], world: 'MAIN', matches: allM, allFrames: true, runAt: 'document_start' },   // [FIX 2026-11-22] + model PMT (jak manifest)   // [FIX 2026-11-02] wspólny silnik cenzora
@@ -1114,14 +1189,14 @@ async function lowcaEnsureLektor(tabId, tabUrl) {
     }
 }
 // [FIX 2026-11-02] 🧪 Kreator napisów. Wskazywanie myszką rusza we wszystkich ramkach karty — wybór albo Esc w jednej
-// ramce kończy je w pozostałych (KREATOR_STOP). Zapisany selektor (KREATOR_SITE) na stronie bez wbudowanego lektora =
+// ramce kończy je w pozostałych (KREATOR_STOP). Zapisany selektor (kreatorZapisz) na stronie bez wbudowanego lektora =
 // lektor startuje tam sam, jak na stronie Łowcy (od razu w otwartej karcie), a przy „Tylko domeny z listy” strona
 // z paska adresu trafia na białą listę.
 // [FIX 2026-11-10] 🎯 Wskazywanie napisów z POPUPU (KREATOR_PICK_SAVE). Popup zamyka się, gdy tylko klikniemy w stronę,
 // więc wybór zapisuje TŁO — tutaj, po KREATOR_PICKED. Popup tylko pokazuje listę i stan (customSources/customSourcesOn).
 const KREATOR_FILES = ['assets/i18n_en.js', 'assets/i18n.js', 'assets/domain_lists.js', 'assets/options_hooks.js'];
 const KREATOR_PENDING_KEY = 'kreatorPickPending';   // { tabId, top, at } — wskazywanie rozpoczęte z popupu
-const KREATOR_PICK_MS = 5 * 60 * 1000;             // starszy wybór nie jest z popupu (taki zapisze strona Ustawień)
+const KREATOR_PICK_MS = 5 * 60 * 1000;             // po tym czasie wybór przepada (z komunikatem)
 // [FIX 2026-11-22] jeden limit własnych selektorów na domenę — Kreator i Łowca (dawniej 20 i 12: Łowca po cichu
 // wyrzucał najstarsze wpisy, także te wskazane ręcznie myszką)
 const CUSTOM_SOURCES_MAX = 20;
@@ -1140,8 +1215,9 @@ async function kreatorStartPick(tabId) {
     if (tabId == null) return { ok: false, error: 'brak karty' };
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab || !/^https?:/i.test(tab.url || '')) return { ok: false, error: 'To nie jest strona www — otwórz film w zwykłej karcie' };
-    await kreatorEnsureTools(tabId);
     const top = lowcaHostOf(tab.url);
+    if (DL.matches(top, ['netflix.com'])) return { ok: false, error: 'Netflix czyta napisy z pliku, nie z ekranu — wskazywanie nic tu nie zmieni' };   // [AGENT-EXP] 2026-12-27
+    await kreatorEnsureTools(tabId);
     await chrome.storage.local.set({ [KREATOR_PENDING_KEY]: { tabId, top, at: Date.now() } });
     const r = await new Promise((res) => chrome.tabs.sendMessage(tabId, { action: 'KREATOR_PICK' }, (x) => { void chrome.runtime.lastError; res(x || null); }));
     if (!r || !r.ok) {
@@ -1150,7 +1226,7 @@ async function kreatorStartPick(tabId) {
     }
     return { ok: true, host: DL.norm(r.host) || top, top };
 }
-// domena + lektor po zapisaniu selektora: to samo, co robi „💾 Dodaj” w Ustawieniach (KREATOR_SITE)
+// domena + lektor po zapisaniu selektora: wspólne dla 🎯 i „💾 Dodaj” (kreatorZapisz)
 async function kreatorSiteSaved(host, tabId, topHint) {
     const h = DL.norm(host);
     if (!h) return { listed: '', remembered: '' };
@@ -1167,24 +1243,8 @@ async function kreatorSiteSaved(host, tabId, topHint) {
     }
     return { listed, remembered };
 }
-// wybór myszką z popupu → customSources[host] (bez otwierania Ustawień). Zwraca null, gdy wskazywanie nie było z popupu.
-async function kreatorSavePick(msg, sender) {
-    const tabId = sender && sender.tab ? sender.tab.id : null;
-    if (tabId == null) return null;
-    const pend = (await chrome.storage.local.get(KREATOR_PENDING_KEY).catch(() => ({})))[KREATOR_PENDING_KEY];
-    if (!pend || pend.tabId !== tabId) return null;   // wskazywanie ze strony Ustawień — zapisze je ona
-    await chrome.storage.local.remove(KREATOR_PENDING_KEY).catch(() => {});
-    // [FIX 2026-11-22] wybór po czasie: dawniej znikał bez śladu (popup zamknięty, brak toastu) — teraz czerwony
-    // toast na stronie i wpis w kreatorLastPick, który popup pokaże przy następnym otwarciu
-    if (Date.now() - (pend.at || 0) > KREATOR_PICK_MS) {
-        const error = 'minęło ponad ' + Math.round(KREATOR_PICK_MS / 60000) + ' min od kliknięcia 🎯.';
-        await chrome.storage.local.set({ kreatorLastPick: { ok: false, error, at: Date.now(), tabId } }).catch(() => {});
-        chrome.tabs.sendMessage(tabId, { action: 'KREATOR_SAVED', ok: false, error, selector: String(msg.selector || '') }, () => { void chrome.runtime.lastError; });
-        return { ok: false, error };
-    }
-    const sel = String(msg.selector || '').trim().slice(0, 300);
-    const h = DL.norm(msg.host) || String(pend.top || '');
-    if (!h || !sel) return { ok: false };
+// [AGENT-EXP] 2026-12-27: wspólny zapis miejsca z napisami — 🎯 (popup, Ustawienia) i „💾 Dodaj” w Ustawieniach
+async function kreatorZapisz(h, sel, top, tabId) {
     const data = await chrome.storage.local.get(['customSources', 'customSourcesOn']);
     const cs = (data.customSources && typeof data.customSources === 'object') ? data.customSources : {};
     const on = (data.customSourcesOn && typeof data.customSourcesOn === 'object') ? data.customSourcesOn : {};
@@ -1196,7 +1256,7 @@ async function kreatorSavePick(msg, sender) {
     // obie strony biorą host ramki). Dawniej (2026-11-15) kopiowaliśmy go też pod domenę strony, żeby panel nie pokazywał
     // 0 źródeł — ale selektor był zawężany w DOM-ie ramki, więc na stronie głównej mógł łapać przypadkowe teksty.
     // Teraz zapamiętujemy tylko powiązanie strona → ramka (popup pokazuje je razem) i sprzątamy starą kopię.
-    const topH = DL.norm(String(msg.top || pend.top || ''));
+    const topH = DL.norm(String(top || ''));
     let frameMap = null;
     if (topH && topH !== h) {
         const fm = (await chrome.storage.local.get(KREATOR_FRAMES_KEY).catch(() => ({})))[KREATOR_FRAMES_KEY];
@@ -1211,8 +1271,28 @@ async function kreatorSavePick(msg, sender) {
     }
     if (frameMap) await chrome.storage.local.set({ [KREATOR_FRAMES_KEY]: frameMap });
     await chrome.storage.local.set({ customSources: cs, customSourcesOn: on });
-    const site = await kreatorSiteSaved(h, tabId, String(msg.top || ''));
-    await chrome.storage.local.set({ kreatorLastPick: { ok: true, host: h, selector: sel, at: Date.now(), tabId } }).catch(() => {});
+    return kreatorSiteSaved(h, tabId, String(top || ''));
+}
+// wybór myszką z popupu → customSources[host] (bez otwierania Ustawień). Zwraca null, gdy wskazywanie nie było z popupu.
+async function kreatorSavePick(msg, sender) {
+    const tabId = sender && sender.tab ? sender.tab.id : null;
+    if (tabId == null) return null;
+    const pend = (await chrome.storage.local.get(KREATOR_PENDING_KEY).catch(() => ({})))[KREATOR_PENDING_KEY];
+    if (!pend || pend.tabId !== tabId) return null;
+    await chrome.storage.local.remove(KREATOR_PENDING_KEY).catch(() => {});
+    // [FIX 2026-11-22] wybór po czasie: dawniej znikał bez śladu (popup zamknięty, brak toastu) — teraz czerwony
+    // toast na stronie i wpis w kreatorLastPick, który popup pokaże przy następnym otwarciu
+    if (Date.now() - (pend.at || 0) > KREATOR_PICK_MS) {
+        const error = 'minęło ponad ' + Math.round(KREATOR_PICK_MS / 60000) + ' min od kliknięcia 🎯.';
+        await chrome.storage.local.set({ kreatorLastPick: { ok: false, error, at: Date.now(), tabId } }).catch(() => {});
+        chrome.tabs.sendMessage(tabId, { action: 'KREATOR_SAVED', ok: false, error, selector: String(msg.selector || '') }, () => { void chrome.runtime.lastError; });
+        return { ok: false, error };
+    }
+    const sel = String(msg.selector || '').trim().slice(0, 300);
+    const h = DL.norm(msg.host) || String(pend.top || '');
+    if (!h || !sel) return { ok: false };
+    const site = await kreatorZapisz(h, sel, String(msg.top || pend.top || ''), tabId);
+    await chrome.storage.local.set({ kreatorLastPick: { ok: true, host: h, selector: sel, text: String(msg.text || ''), at: Date.now(), tabId } }).catch(() => {});
     // potwierdzenie na stronie (popup jest już zamknięty) — toast w options_hooks.js
     chrome.tabs.sendMessage(tabId, { action: 'KREATOR_SAVED', ok: true, host: h, selector: sel }, () => { void chrome.runtime.lastError; });
     return { ok: true, host: h, selector: sel, site };
@@ -1224,7 +1304,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (tabId == null) return;
         chrome.tabs.sendMessage(tabId, { action: 'KREATOR_STOP' }, () => { void chrome.runtime.lastError; });
         if (msg.action === 'KREATOR_PICKED') {
-            // z popupu zapisuje tło (popup już nie istnieje); z Ustawień — strona Ustawień (kreatorSavePick zwraca null)
+            // zapisuje tło — tak samo dla popupu (już zamknięty) i dla Ustawień
             kreatorSavePick(msg, sender).then(sendResponse, (e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
             return true;
         }
@@ -1239,12 +1319,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             .then(sendResponse, (e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
         return true;
     }
-    if (msg.action !== 'KREATOR_SITE') return;
+    if (msg.action === 'KREATOR_TOOLS') { kreatorEnsureTools(msg.tabId).then(() => sendResponse({ ok: true })); return true; }   // [AGENT-EXP] 2026-12-27
+    if (msg.action !== 'KREATOR_DODAJ') return;
     (async () => {
         const h = DL.norm(msg.host);
-        if (!h) return { ok: false };
-        const site = await kreatorSiteSaved(h, msg.tabId, String(msg.top || ''));
-        return Object.assign({ ok: true }, site);
+        const sel = String(msg.selector || '').trim().slice(0, 300);
+        if (!h || !sel) return { ok: false, error: 'Podaj domenę i selektor' };
+        if (DL.matches(h, ['netflix.com'])) return { ok: false, error: 'Netflix czyta napisy z pliku, nie z ekranu — wskazywanie nic tu nie zmieni' };
+        // domena ramki odtwarzacza → powiązanie ze stroną z wybranej karty; domena niezwiązana z kartą = zwykły zapis
+        const tab = msg.tabId != null ? await chrome.tabs.get(msg.tabId).catch(() => null) : null;
+        const ramki = tab ? await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () => location.hostname }).catch(() => []) : [];
+        const zKarty = (ramki || []).some((r) => r && DL.norm(r.result) === h);
+        return { ok: true, host: h, site: await kreatorZapisz(h, sel, zKarty ? lowcaHostOf(tab.url) : '', zKarty ? tab.id : null) };
     })().then(sendResponse, (e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
     return true;
 });
@@ -1256,13 +1342,14 @@ async function subsDbVideoMs(tabId) {
     if (tabId == null) return 0;
     const r = await chrome.scripting.executeScript({
         target: { tabId, allFrames: true },
-        func: () => { const v = document.querySelector('video'); return v && v.duration ? v.currentTime * 1000 : -1; }
+        func: () => { const S = window.__LektorSched, v = S && S.film ? S.film() : document.querySelector('video'); return v && v.duration ? v.currentTime * 1000 : -1; }
     }).catch(() => []);
     return Math.max(0, ...r.map((x) => (x && typeof x.result === 'number') ? x.result : -1));
 }
 async function subsDbTranslate(msg) {
     const job = ++subsDbJob;
     const name = String(msg.name || 'napisy');
+    const tgt = await jezykLektora();
     const src = String(msg.lang || 'auto') || 'auto';
     const items = (msg.cues || []).map((c) => ({ startMs: c.startMs, endMs: c.endMs, src: String(c.text || ''), text: '' }));
     if (!items.length) return;
@@ -1284,7 +1371,7 @@ async function subsDbTranslate(msg) {
         const cues = items.filter((c) => c.text).map((c) => ({ startMs: c.startMs, endMs: c.endMs, text: c.text }));
         if (!cues.length) return true;
         const pct = Math.round((done / items.length) * 100);
-        await chrome.storage.local.set({ fileSubs: { name: '🌐 ' + name + (final ? '' : ' (tłumaczę: ' + pct + '%)'), cues, loadedAt: Date.now(), subsDbJob: job, tabId: msg.tabId, page: tabPage } });   // [AGENT-EXP] karta
+        await chrome.storage.local.set({ fileSubs: { name: '🌐 ' + name + (final ? '' : ' (tłumaczę: ' + pct + '%)'), cues, tgt, loadedAt: Date.now(), subsDbJob: job, tabId: msg.tabId, page: tabPage } });   // [AGENT-EXP] karta
         published = true;
         return true;
     };
@@ -1295,7 +1382,7 @@ async function subsDbTranslate(msg) {
         let chars = 0;
         while (order.length && batch.length < 50 && chars < 2500) { const ix = order.shift(); batch.push(ix); chars += items[ix].src.length + 1; }
         let out = null;
-        try { out = await extTrTranslateList(src, batch.map((ix) => items[ix].src)); } catch (e) { out = null; }
+        try { out = (await extTrTranslateList(src, batch.map((ix) => items[ix].src))).texts; } catch (e) { out = null; }
         if (job !== subsDbJob) return;
         if (!out || !out.length) {
             if (++fails > 4) { console.warn('[LiveDub SW] bazy napisów: tłumaczenie przerwane'); break; }
@@ -1409,6 +1496,12 @@ async function lowcaResults(msg, sender, sendResponse) {
         cs[host] = list;
         if (on[host] === undefined) on[host] = true;
         await chrome.storage.local.set({ customSources: cs, customSourcesOn: on });
+        // [AGENT-EXP] 2026-12-27: napisy tylko na ekranie (bez pliku) też czyta lektor — dawniej na nowej stronie zapis był, a lektor się nie uruchamiał
+        const karta = sender && sender.tab;
+        if (karta && karta.url && !LOWCA_BUILTIN.test(host)) {
+            await lowcaRemember(karta.url, sender.url).catch(() => '');
+            await lowcaEnsureLektor(karta.id, karta.url).catch(() => {});
+        }
     }
     // [FIX 2026-11-22] wyniki z wielu ramek SUMUJEMY (dawniej ostatnia ramka nadpisywała liczniki poprzednich)
     const tab = sender && sender.tab;
@@ -1465,7 +1558,7 @@ async function lowcaXhr(msg, sendResponse) {
 }
 // ===== EXT-TRANSLATE (eksperyment): kolejka porcji sieciowych =====
 // Content script wysyła kwestie; SW tnie na porcje wyrazowe i tłumaczy
-// rotacyjnie Google→Bing→DeepL. Używane TYLKO gdy extTrOn === true.
+// rotacyjnie Google→Bing. Używane TYLKO gdy extTrOn === true.
 try {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!msg || typeof msg.action !== 'string' || msg.action.indexOf('EXT_TR_') !== 0) return;
@@ -1478,8 +1571,8 @@ try {
             return true;
         }
         if (msg.action === 'EXT_TR_LIST') {
-            ocrOnlyWait().then(() => extTrTranslateList(msg.src, msg.texts, msg.local === true, msg.brk))   // [AGENT-EXP] czeka do końca OCR   // [AGENT-EXP] local: napisy Łowcy — angielski lokalnie; brk: pauzy (kontekst)
-                .then((texts) => sendResponse({ ok: true, texts }))
+            ocrOnlyWait().then(() => extTrTranslateList(msg.src, msg.texts, msg.local === true, msg.brk))   // [AGENT-EXP] czeka do końca OCR   // [AGENT-EXP] local: całe napisy — najpierw Translator Chrome; brk: pauzy (kontekst)
+                .then((r) => sendResponse({ ok: true, texts: r.texts, engine: r.engine }))
                 .catch((e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
             return true;
         }

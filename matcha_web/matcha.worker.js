@@ -10,9 +10,9 @@
 // albo lżejszy ort.wasm, gdy liczymy od razu na procesorze (test: ort.all na procesorze ~1,4× wolniej). Worker, który
 // zaczął z kartą i zszedł na procesor, zostaje na ort.all — engine.js wymienia go na nowy, gdy jest wolny.
 let InferenceSession, Tensor, env, ortAll = false;
-async function loadOrt() {
+async function loadOrt(procesor) {   // [AGENT-EXP] 2026-12-26: procesor = głos innego języka, bez karty
     if (InferenceSession) return;
-    const cpu = gpuBroken || tryb === 'cpu_fp32';   // [AGENT-EXP] 2026-10-24: wariant „wszystko na procesorze” — lżejszy ort.wasm
+    const cpu = procesor || gpuBroken || tryb === 'cpu_fp32';   // [AGENT-EXP] 2026-10-24: wariant „wszystko na procesorze” — lżejszy ort.wasm
     const m = await import(cpu ? '../supertonic/lib/ort.wasm.min.mjs' : '../supertonic/lib/ort.all.min.mjs');
     ({ InferenceSession, Tensor, env } = m);
     ortAll = !cpu;
@@ -21,7 +21,8 @@ async function loadOrt() {
     env.logLevel = 'error';
 }
 import { splitSentences } from './zdania.js';   // [AGENT-EXP] 2026-10-24: wspólny z engine.js (dzielenie między workery)
-import { textToIpa, ipaToIds, initPhonemizer } from './cleaner.js';
+import { textToIpa, ipaToIds, initPhonemizer, ipaJezyka } from './cleaner.js';
+import { GLOSY_JEZYKOW, SYMBOLE, SYMBOLE_VI, czytajSymbole, czytajSlownik, naNumery } from './jezyki.js';   // [AGENT-EXP] 2026-12-26
 import { initEnglish, markEnglish } from './english.js';
 import { vocosIstft } from './vocos_istft.js';   // [AGENT-EXP] 2026-12-08: test Vocos
 
@@ -84,15 +85,16 @@ async function modelBytes(voice, f) {
 }
 
 // [AGENT-EXP] 2026-12-08: Vocos — wgrany w popupie („Wskaż pliki własnego głosu”, klucz matcha/vocos.onnx) zastępuje
-// (2026-12-09: wbudowany w models/; wgrany ma pierwszeństwo) HiFi-GAN głosu; brak pliku albo błąd wczytania = HiFi-GAN jak dotąd. 2026-12-09: wybór w Ustawieniach (matchaWokoder).
+// HiFi-GAN głosu; brak pliku albo błąd wczytania = HiFi-GAN jak dotąd. 2026-12-09: wybór w Ustawieniach (matchaWokoder).
+let wokKarta = false;   // [AGENT-EXP] 2026-12-27: wokoder naprawdę na karcie (Vocos zawsze liczy procesor, także w „kombi”) — karta „Status” w popupie
 async function vocoderSession(bytes, opt) {
+    wokKarta = false;
     if (NM !== 80) {   // [AGENT-EXP] 2026-12-19: głos 24 kHz (100 pasm) ma własny Vocos w vocoder.onnx — wspólny Vocos 22 kHz ani HiFi-GAN nie pasują
         const s = await InferenceSession.create(await bytes(CPU_FILES[2]), { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 });
         self.postMessage({ type: 'log', text: 'wokoder: Vocos głosu ' + SR + ' Hz (procesor)' });
         return s;
     }
-    const v = wokoder === 'hifigan' ? null : await idbGet('matcha/vocos.onnx')
-        || await fetch(new URL('./models/vocos-22khz-univ.onnx', import.meta.url)).then((r) => (r.ok ? r.blob() : null)).catch(() => null);   // [AGENT-EXP] 2026-12-09: z paczki
+    const v = wokoder === 'hifigan' ? null : await idbGet('matcha/vocos.onnx');   // [AGENT-EXP] 2026-12-26: pobiera go engine.js (vocosReady)
     if (v) {
         try {
             const b = v instanceof Blob ? new Uint8Array(await v.arrayBuffer()) : new Uint8Array(v.buffer ? v.buffer.slice(0) : v);
@@ -102,7 +104,9 @@ async function vocoderSession(bytes, opt) {
             return s;
         } catch (e) { self.postMessage({ type: 'log', text: 'Vocos nie wczytał się (' + String(e && e.message || e).slice(0, 120) + ') — HiFi-GAN' }); }
     }
-    return InferenceSession.create(await bytes(CPU_FILES[2]), opt);
+    const s = await InferenceSession.create(await bytes(CPU_FILES[2]), opt);
+    wokKarta = opt.executionProviders[0].name === 'webgpu';
+    return s;
 }
 
 async function loadVoice(voice) {
@@ -232,6 +236,55 @@ async function sentenceFull(S, seq, spk, temperature, tempo) {   // [AGENT-EXP] 
     return out;
 }
 
+// [AGENT-EXP] 2026-12-26: głos innego języka (jezyki.js) — jeden plik: tekst → mel → wspólny Vocos, albo od razu dźwięk (kataloński, galicyjski)
+// Zapis głosek dla trybów spoza espeaka; moduły Kokoro wczytywane dopiero, gdy potrzebne
+async function gloskiJezyka(t, v) {
+    if (v === 'misaki') return (await import('../kokoro_web/fonemy.js')).fonemy(t, 'en-us');
+    if (v !== 'japonski') return ipaJezyka(t, v);
+    const [{ wczytajJaponski }, { naJtalk }, { CACHE_NAME }] = await Promise.all([import('../kokoro_web/japonski.js'), import('../kokoro_web/melo.js'), import('../phonon_web/fetch.js')]);
+    return naJtalk(t, await wczytajJaponski(async (u) => new Uint8Array(await (await (await caches.open(CACHE_NAME)).match(u)).arrayBuffer())));
+}
+async function wczytajJezyk(voice, g) {
+    const key = voice + '|jezyk';
+    if (S && SKey === key) return;
+    await releaseVoice();
+    const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 };
+    const tekst = async (f) => new TextDecoder().decode(await modelBytes(voice, f));
+    const symbole = g.pliki['tokens.txt'] ? czytajSymbole(await tekst('tokens.txt')) : g.wietnamski ? SYMBOLE_VI : SYMBOLE, slownik = g.pliki['lexicon.txt'] ? czytajSlownik(await tekst('lexicon.txt')) : null;
+    const full = await InferenceSession.create(await modelBytes(voice, 'model.onnx'), opt);
+    const v = g.vocos ? await idbGet('matcha/vocos.onnx') : null;
+    if (g.vocos && !v) throw new Error('brak wokodera Vocos');
+    const sesja = async (f) => (g.pliki[f] ? InferenceSession.create(await modelBytes(voice, f), opt) : null);
+    S = { g, symbole, slownik, full, gdzie: 'procesor', karta: false, dec: await sesja('decoder.onnx'), voc: v ? await InferenceSession.create(new Uint8Array(await new Blob([v]).arrayBuffer()), opt) : await sesja('vocos16.onnx') };
+    SR = g.hz || 22050; NM = 80;
+    SKey = key;
+}
+// Wietnamska Matcha ma koder i dekoder osobno, a kroki całkowania są po naszej stronie (jak w tts_engine.cpp autora).
+// Vocos autora nie działa w ONNX Runtime Web — wspólny Vocos 22 kHz ma ten sam układ mel.
+const VI_SREDNIA = -5.205414772033691, VI_ODCH = 2.5967071056365967, VI_KROKI = 10;
+async function melVi(S, feeds) {
+    const { mu_y: mu, y_mask: mask } = await S.full.run(feeds);
+    const x = gauss(mu.data.length).map((v) => v * 0.667);
+    for (let i = 0; i < VI_KROKI; i++) {
+        const d = (await S.dec.run({ x: new Tensor('float32', x, mu.dims), mask, mu, t: new Tensor('float32', Float32Array.of(i / VI_KROKI), [1]) })).dphi_dt.data;
+        for (let j = 0; j < x.length; j++) x[j] += d[j] / VI_KROKI;
+    }
+    return new Tensor('float32', x.map((v) => v * VI_ODCH + VI_SREDNIA), mu.dims);
+}
+async function sentenceJezyk(S, text, mowca) {
+    const ids = await naNumery(text, S.g, S.symbole, S.slownik, gloskiJezyka);
+    if (ids.length < 3) return new Float32Array(0);
+    const wejscia = S.full.inputNames, f32 = (...x) => new Tensor('float32', Float32Array.from(x), [x.length]), i64 = (x) => new Tensor('int64', BigInt64Array.from([BigInt(x)]), [1]);
+    const feeds = { x: new Tensor('int64', BigInt64Array.from(ids, BigInt), [1, ids.length]), [wejscia.includes('x_length') ? 'x_length' : 'x_lengths']: i64(ids.length) };
+    // temperatura 0.667 i tempo 1 = ustawienia autorów; polskie 0.8 / 0.8 z msg nie pasują do tych głosów
+    if (S.g.wietnamski) feeds.length_scale = new Tensor('float32', Float32Array.of(1), []); else if (wejscia.includes('scales')) feeds.scales = f32(0.667, 1); else { feeds.noise_scale = f32(0.667); feeds.length_scale = f32(1); }
+    if (wejscia.includes('spks')) feeds.spks = i64(S.g.mowcy[mowca] ? mowca : Object.keys(S.g.mowcy)[0]);
+    const o = S.g.wietnamski ? { mel: await melVi(S, feeds) } : await S.full.run(feeds);
+    if (!S.voc) return Float32Array.from((o.waveform || o.hfwaveform || o.wav).data);
+    const T = o.mel.dims[2], w = await S.voc.run({ mels: o.mel });
+    return Float32Array.from(vocosIstft(w.mag.data, w.x.data, w.y.data, T));
+}
+
 async function sentence(S, text, spk, temperature, tempo) {
     const ipa = await textToIpa(markEnglish(text));
     const { seq } = ipaToIds(ipa);
@@ -276,20 +329,26 @@ async function sentence(S, text, spk, temperature, tempo) {
 }
 
 async function synth(msg) {
-    await Promise.all([initPhonemizer(), initEnglish()]);
+    const g = GLOSY_JEZYKOW[msg.voice];   // [AGENT-EXP] 2026-12-26
+    await Promise.all([initPhonemizer(), g ? null : initEnglish()]);
     if (!InferenceSession) wokoder = msg.wokoder === 'hifigan' ? 'hifigan' : 'vocos';
     if (!InferenceSession) tryb = msg.tryb === 'cpu_fp32' ? 'cpu_fp32' : 'kombi';   // [AGENT-EXP] 2026-10-24: wariant ustalany przy starcie workera
     if (msg.forceCpu && !gpuBroken) gpuBroken = true;   // [AGENT-EXP] 2026-10-24: inny worker już ustalił, że karta jest wolna / niedostępna
-    await loadOrt();
-    const S = await loadVoice(msg.voice);
-    const spk = speakerEmb(S.vj, msg.style);
-    const temperature = Number.isFinite(msg.temperature) ? msg.temperature : S.vj.defaults.temperature;
-    const tempo = Number.isFinite(msg.lengthScale) ? msg.lengthScale : S.vj.defaults.length_scale;
+    await loadOrt(!!g);
+    let mow;
+    if (g) { await wczytajJezyk(msg.voice, g); mow = (t) => sentenceJezyk(S, t, msg.mowca); }
+    else {
+        const S = await loadVoice(msg.voice);
+        const spk = speakerEmb(S.vj, msg.style);
+        const temperature = Number.isFinite(msg.temperature) ? msg.temperature : S.vj.defaults.temperature;
+        const tempo = Number.isFinite(msg.lengthScale) ? msg.lengthScale : S.vj.defaults.length_scale;
+        mow = (t) => sentence(S, t, spk, temperature, tempo);
+    }
     const pieces = [];
     const sents = msg.split === false ? [String(msg.text || '').trim()] : splitSentences(String(msg.text || ''));   // [AGENT-EXP] 2026-10-24: część od engine.js — bez dzielenia
     const t0 = performance.now();   // [AGENT-EXP] 2026-10-24: samo liczenie (bez wczytania modelu) — do oceny karty
     for (let i = 0; i < sents.length; i++) {
-        pieces.push(await sentence(S, sents[i], spk, temperature, tempo));
+        pieces.push(await mow(sents[i]));
         if (i < sents.length - 1) pieces.push(new Float32Array(Math.round(GAP_S * SR)));
     }
     lastSynthMs = Math.round(performance.now() - t0);
@@ -316,7 +375,7 @@ self.onmessage = async (e) => {
             self.postMessage({ type: 'log', cpu: true, text: 'błąd karty graficznej, przechodzę na procesor: ' + String(err && err.message || err).slice(0, 120) });
             samples = await synth(msg);
         }
-        const info = { ms: Math.round(performance.now() - t0), gdzie: S ? S.gdzie : '', ortAll: ortAll };   // ortAll: worker ma ort.all (engine.js wymienia go na procesorze)
+        const info = { ms: Math.round(performance.now() - t0), gdzie: S ? S.gdzie : '', karta: !!(S && S.karta && wokKarta), ortAll: ortAll };   // ortAll: worker ma ort.all (engine.js wymienia go na procesorze)
         if (S && S.karta) {   // [AGENT-EXP] 2026-10-24: karta zwolniła w trakcie (np. hamowanie ukrytej strony)
             if (gpuSlow(lastSynthMs, samples.length)) slowRuns++; else slowRuns = 0;
             if (slowRuns >= 2) {

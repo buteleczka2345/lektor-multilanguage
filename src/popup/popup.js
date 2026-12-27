@@ -1,3 +1,15 @@
+// [AGENT-EXP] 2026-12-26: modele z Hugging Face (język Phonona, NeuTTS)
+import { SERWERY, KLUCZE_SILNIKA, testLektora, pokazLinie, naCzymDziala } from './test_lektora.js';   // [AGENT-EXP] 2026-12-27: test wspólny z Ustawieniami
+import { parseSubsFile, tekstPliku } from './plik_napisow.js';   // [AGENT-EXP] 2026-12-27
+import { JEZYKI, GLOSY, pliki, strona, jezykGlosu } from '../../phonon_web/jezyki.js';
+import { NEUTTS_PLIKI } from '../../neutts_web/pliki.js';
+import { GLOSY_JEZYKOW, adresPliku, listaJezyka } from '../../matcha_web/jezyki.js';   // [AGENT-EXP] 2026-12-26
+import { piperDlaSherpy } from './piper_sherpa.js';
+import { GLOSY as GLOSY_KOKORO, glosWeb as glosKokoro, pliki as plikiKokoro, glosyJezyka, kokoroBezSerwera, WLASNE } from '../../kokoro_web/glosy.js';
+import { rozpoznaj, ZNANE } from './z_folderu.js';   // [AGENT-EXP] 2026-12-26
+import { JEZYKI_LEKTORA, SUPERTONIC, listaJezykow, baza, tenSam } from '../lang/jezyki.js';
+import { silnikUmie } from '../lang/ustaw.js';
+import { pobierzWszystkie, saWszystkie, usunWszystkie, CACHE_NAME } from '../offscreen/pobierz_model.js';
 // popup.js — GUI dla Piper Lektor (Live-Dubbing).
 // Klucze storage zgodne z silnikiem: enabled, engine, offlineVoice,
 // piperSpeed, duckLevel.
@@ -225,13 +237,13 @@ function updateCustomVoiceUi(cv) {
     if (enabled) {
         detail.textContent = '✓ Aktywny własny głos: „' + (cv.name || 'model') + '” (' + fmtBytes(cv.sizeOnnx) + ').';
         detail.className = 'footnote ok';   // [VOX] kolory z popup.css
-        if (btn) btn.textContent = '📂 Zamień pliki własnego głosu…';
+        if (btn) btn.textContent = '📂 Wskaż folder z głosami';
     } else {
         detail.textContent = (cv && cv._failed)
             ? '⛔ Własny głos „' + (cv.name || '') + '” nie wystartował. Przyczyna: log silnika w sekcji „Test lektora”. Możesz wczytać pliki ponownie.'   // [AGENT-EXP] 2026-10-24
-            : 'Wskaż 3 pliki modelu Sherpa/Piper: model.onnx + tokens.txt + model.onnx.json (json opcjonalny). Głos zapisze się w rozszerzeniu i przeżyje restart przeglądarki.';
+            : 'Wskaż jeden folder ze wszystkimi głosami (mogą być podfoldery). Lektor sam rozpozna Kokoro, Kitten, MeloTTS, Africa TTS, Phonon, NeuTTS, Supertonic, Matchę oraz własne głosy Piper, Matcha i NeuTTS.';
         detail.className = (cv && cv._failed) ? 'footnote err' : 'footnote';
-        if (btn) btn.textContent = '📂 Wskaż pliki własnego głosu (onnx + txt + json)';
+        if (btn) btn.textContent = '📂 Wskaż folder z głosami';
     }
 }
 
@@ -334,7 +346,7 @@ let customUiNo = 0;
 async function refreshCustomVoiceUi() {
     const my = ++customUiNo;
     const { active, list } = await loadVoiceState();
-    const mrows = await matchaDownloadedRows();   // [AGENT-EXP] 2026-11-29: pobrane Matchy też na tej liście
+    const mrows = (await wlasneRows()).concat(await neuttsRows(), await matchaDownloadedRows());   // [AGENT-EXP] 2026-11-29: pobrane Matchy też na tej liście; 2026-12-26: + NeuTTS z folderu
     if (my !== customUiNo) return;   // nowsze odświeżenie w toku — nie dubluj wierszy
     const eng = await new Promise((res) => chrome.storage.local.get('ttsEngine', (d) => res((d && d.ttsEngine) || 'matcha')));
     if (my !== customUiNo) return;
@@ -447,22 +459,118 @@ async function init() {
             // [AGENT-EXP] 2026-11-02: folder Matchy rozpoznany sam (matchaImportFiles), reszta jak dotąd = Sherpa/Piper
             if (customStatus) customStatus.textContent = 'Sprawdzam pliki…';
             // [AGENT-EXP] 2026-11-29: folder z kilkoma głosami — każdy podfolder osobno (wcześniej pliki o tych samych nazwach nadpisywały się i zostawał jeden głos)
-            const groups = {};
-            for (const f of Array.from(customInput.files || [])) {
-                const dir = String(f.webkitRelativePath || '').split('/').slice(0, -1).join('/');
-                (groups[dir] = groups[dir] || []).push(f);
-            }
+            // [AGENT-EXP] 2026-12-26: najpierw znane modele wszystkich silników (z_folderu.js), potem własne głosy
+            const w = await rozpoznaj(Array.from(customInput.files || []));
             const msgs = [];
-            for (const files of Object.values(groups)) {
+            try { msgs.push(...await importWlasne(w)); } catch (e) { msgs.push('⛔ Nie udało się zapisać głosu: ' + ((e && e.message) || e)); }
+            for (const files of w.reszta) {
                 const m = await importOneVoice(files, msgs.length);
                 if (m) msgs.push(m);
             }
-            if (customStatus) { customStatus.style.whiteSpace = 'pre-line'; customStatus.textContent = msgs.join('\n') || '⛔ Brak pliku .onnx (model głosu)'; }
+            try { msgs.push(...await importZnane(w, msgs.some((m) => /[✓✅]/.test(m)))); } catch (e) { msgs.push('⛔ Nie udało się zapisać modeli: ' + ((e && e.message) || e)); }
+            if (customStatus) { customStatus.style.whiteSpace = 'pre-line'; customStatus.textContent = msgs.join('\n') || '⛔ W tym folderze nie ma głosu, który lektor rozpoznaje'; }
             customInput.value = '';
         });
     }
+    // [AGENT-EXP] 2026-12-26: przerobiony głos → zapis pod silnikiem, do którego pasuje, lista w storage 'wlasneGlosy' [{ id, nazwa, silnik, lang, set, pliki: [[pamięć, adres]] }]
+    async function importWlasne(w) {
+        const skrot = async (b) => new Uint32Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer())).join();
+        const zapis = async (pamiec, url, b) => { await (await caches.open(pamiec)).put(url, new Response(b, { headers: { 'content-length': String(b.size) } })); return [pamiec, url]; };
+        // Plik o nazwie głosu z internetu, ale z inną treścią niż pobrany = też przerobiony
+        const c = await caches.open(CACHE_NAME), modele = new Map();
+        const inny = async (x) => { const r = await c.match(x.url); return !!r && await skrot(await r.blob()) !== await skrot(x.plik); };
+        for (const x of w.znane.slice()) {
+            if (x.plik.size !== 522240 || !/\.bin$/i.test(x.plik.name) || !(await inny(x))) continue;
+            const folder = x.plik.webkitRelativePath.split('/').slice(0, -1).join('/'), m = w.znane.find((y) => /kokoro.*\.onnx$|\/onnx\/model/.test(y.url) && y.plik.webkitRelativePath.startsWith(folder));
+            w.wlasne.push({ silnik: 'kokoro', plik: x.plik, dane: x.plik, model: m && await inny(m) ? m.plik : undefined });
+            w.znane.splice(w.znane.indexOf(x), 1);
+        }
+        const { wlasneGlosy: lista = [] } = await chrome.storage.local.get('wlasneGlosy');
+        const out = [], jl = baza(MLi18n.tgt());
+        for (const { silnik, plik, dane, model } of w.wlasne) {
+            const nazwa = plik.name.replace(/\.[^.]+$/, '').slice(0, 60), h = await skrot(dane) + (model ? '|' + model.size + '|' + model.lastModified : '');
+            const jest = lista.find((g) => g.silnik === silnik && g.h === h);
+            if (jest) { out.push('• „' + nazwa + '” już jest na liście (jako „' + jest.nazwa + '”).'); continue; }
+            const klucz = (nazwa.replace(/[^\p{L}\p{N}_]+/gu, '_') || 'glos') + '-' + (Date.now() * 100 + lista.length).toString(36), zapisane = [];
+            let set, lang = jl;
+            if (silnik === 'kokoro') {
+                zapisane.push(await zapis(CACHE_NAME, WLASNE + klucz + '.bin', dane));
+                if (model && !modele.has(model)) { modele.set(model, 'm' + klucz.split('-').at(-1)); await zapis(CACHE_NAME, WLASNE + modele.get(model) + '.onnx', model); }
+                if (model) zapisane.push([CACHE_NAME, WLASNE + modele.get(model) + '.onnx']);
+                set = { ttsEngine: 'kokoro', kokoroVoice: 'web:moj/' + lang + '/' + (model ? modele.get(model) : 's') + '/' + klucz };
+            } else if (silnik === 'phonon') {
+                if (!(jl in JEZYKI)) lang = 'pl';
+                zapisane.push(await zapis(CACHE_NAME, WLASNE + klucz + '.safetensors', dane));
+                set = { ttsEngine: 'phonon', phononVoice: 'web:' + (lang === 'pl' ? '' : lang + '/') + 'moj~' + klucz };
+            } else {
+                zapisane.push(await zapis(SUPERTONIC_CACHE, supertonicUrl('voice_styles/moj~' + klucz + '.json'), dane));
+                set = { ttsEngine: 'supertonic', supertonicVoice: 'Supertonic moj~' + klucz };
+            }
+            lista.push({ id: klucz, nazwa, silnik, lang, set, h, pliki: zapisane });
+            await chrome.storage.local.set({ wlasneGlosy: lista, ...set });
+            out.push('✓ Własny głos „' + nazwa + '” → silnik ' + WLASNE_SILNIK[silnik] + (model ? ' (z własnym modelem)' : '') + ', włączony.');
+        }
+        if (out.some((t) => t[0] === '✓')) setTimeout(() => window.mlAutoPobierz && window.mlAutoPobierz(), 300);   // brakujący model silnika pobierze się sam
+        return out;
+    }
+    // [AGENT-EXP] 2026-12-26: znane modele z folderu → tam, gdzie silnik trzyma pobrane. Zwraca wiersze statusu; samo włącza głos w języku lektora, gdy nic innego nie włączono.
+    async function importZnane(w, juzWlaczono) {
+        const out = [], cache = w.znane.some((x) => ZNANE.get(x.url).pamiec) ? await caches.open(CACHE_NAME) : null;
+        const adresy = new Set(), matcha = {};
+        let nr = 0;
+        const zapis = (c, url, plik) => c.put(url, new Response(plik, { headers: { 'content-length': String(plik.size), 'Content-Type': /\.json$/i.test(plik.name) ? 'application/json' : 'application/octet-stream' } }));
+        for (const { url, plik } of w.znane) {
+            if (customStatus) customStatus.textContent = 'Zapisuję ' + (++nr) + '/' + w.znane.length + ': ' + plik.name;
+            const z = ZNANE.get(url);
+            if (z.pamiec) { if (!(await cache.match(url))) await zapis(cache, url, plik); adresy.add(url); }
+            for (const { mv, f } of z.cele) { await voicePut('matcha/' + mv + '/' + f, plik); matcha[mv] = 1; }
+        }
+        const gotowe = [];   // [nazwa, język, ustawienia włączające głos]
+        const niepelne = new Set();
+        const sprawdz = async (lista, nazwa, lang, set) => {
+            if (!lista.some(([u]) => adresy.has(u))) return;
+            const model = lista.at(-1)[0];
+            if (await saWszystkie(lista)) gotowe.push([nazwa, lang, set]); else if (adresy.has(model)) niepelne.add(nazwa.split(' — ')[0]);
+        };
+        for (const [id, g] of Object.entries(GLOSY_KOKORO)) await sprawdz(plikiKokoro('web:' + id), g.nazwa, g.lang, { ttsEngine: 'kokoro', kokoroVoice: 'web:' + id });
+        for (const j of Object.keys(JEZYKI)) await sprawdz(pliki(j), 'Phonon — ' + (langPl(j) || j), j, { ttsEngine: 'phonon', phononVoice: j === 'pl' ? 'web:default' : 'web:' + j + '/default' });
+        await sprawdz(NEUTTS_PLIKI, 'NeuTTS', 'pl', { ttsEngine: 'neutts', neuttsVoice: 'web:moj_glos' });
+        for (const mv of Object.keys(matcha)) {
+            const g = GLOSY_JEZYKOW[mv], braki = [];
+            for (const f of Object.keys(g.pliki)) if (!(await voiceGet('matcha/' + mv + '/' + f))) braki.push(f);
+            if (braki.length) { out.push('⛔ Matcha „' + g.nazwa + '”: brak ' + braki.join(', ')); continue; }
+            await voicePut('matcha/' + mv + '/_ok', Date.now());
+            gotowe.push(['Matcha — ' + g.nazwa, g.lang, { ttsEngine: 'matcha', matchaVoice: 'web:' + mv }]);
+        }
+        if (w.supertonic.length) {
+            const c = await caches.open(SUPERTONIC_CACHE);
+            for (const { sciezka, plik } of w.supertonic) if (!(await c.match(supertonicUrl(sciezka)))) await zapis(c, supertonicUrl(sciezka), plik);
+            await supertonicRefreshState();
+            if (LANG_STORE.supertonic === 'ok') { const l = baza(MLi18n.tgt()); gotowe.push(['Supertonic', SUPERTONIC.includes(l) ? l : 'en', { ttsEngine: 'supertonic' }]); }
+            else niepelne.add('Supertonic');
+        }
+        if (gotowe.length) {
+            const wlacz = !juzWlaczono && gotowe.find((g) => tenSam(g[1], MLi18n.tgt()));
+            if (wlacz) await chrome.storage.local.set(wlacz[2]);
+            out.push('✓ Wczytane z folderu (' + gotowe.length + '): ' + gotowe.slice(0, 12).map((g) => g[0]).join(', ') + (gotowe.length > 12 ? '…' : '') + (wlacz ? '\n✓ Włączono: ' + wlacz[0] : ''));
+            try { chrome.runtime.sendMessage({ action: 'TTS_RESTART_OFFSCREEN' }); } catch (e) {}
+        }
+        if (niepelne.size) out.push('⚠ Niepełne: ' + [...niepelne].join(', ') + ' — brakujące małe pliki lektor pobierze sam przy wyborze głosu.');
+        if (w.niejasne.length) out.push('⚠ Nie wiadomo, który to język: ' + w.niejasne.map((p) => p.name).join(', ') + '. Włóż pliki do podfolderu z kodem języka (np. „es”) albo nazwą modelu.');
+        try { await matchaRefreshState(); langRender(); } catch (e) {}
+        return out;
+    }
     // Jeden folder głosu: Matcha albo Sherpa/Piper. Zwraca status (null = folder bez modelu, pomiń).
     async function importOneVoice(files, nr) {
+            // [AGENT-EXP] 2026-12-26: głosy NeuTTS (.glos) — cały folder „gotowe do rozszerzenia” naraz
+            const glosy = files.filter((f) => /\.glos$/i.test(f.name));
+            if (glosy.length) {
+                const wynik = [];
+                for (const f of glosy) {
+                    try { wynik.push('✅ NeuTTS: dodany głos „' + await neuttsDodajGlos(f) + '”.'); } catch (e) { wynik.push('⛔ ' + f.name + ': ' + ((e && e.message) || e)); }
+                }
+                return wynik.join('\n');
+            }
             // [AGENT-EXP] 2026-12-08: Vocos — vocos-22khz-univ.onnx (sherpa-onnx) = wspólny wokoder wszystkich głosów Matchy
             // (sam albo w folderze głosu, np. male_voxcpm_3 — wtedy wgrywa się i Vocos, i głos)
             const voc = files.find((f) => /^vocos.*\.onnx$/i.test(f.name));
@@ -479,23 +587,39 @@ async function init() {
             if (vm) try { chrome.runtime.sendMessage({ action: 'TTS_RESTART_OFFSCREEN' }); } catch (e) {}
             if (vm) return mt ? vm + '\n' + mt : vm;
             if (mt) return mt;
-            const { onnx, tokens, json } = classifyVoiceFiles(files);
+            let { onnx, tokens, json } = classifyVoiceFiles(files);
+            // [AGENT-EXP] 2026-12-26: Piper prosto od autora (model.onnx + model.onnx.json, bez tokens.txt) — przerobiony na miejscu
+            let opis = null;
+            if (onnx && json) try { opis = JSON.parse(await json.text()); } catch (e) {}
+            const plikOnnx = onnx;
+            if (onnx && !tokens && opis && opis.phoneme_id_map && onnx.size > 1024 * 1024) {
+                const p = piperDlaSherpy(new Uint8Array(await onnx.arrayBuffer()), { language: { name_english: '' }, num_speakers: 1, ...opis });
+                onnx = new Blob([p.onnx]); tokens = p.tokens;
+            }
             if (!onnx) return null;   // [AGENT-EXP] 2026-11-29: np. pusty folder nadrzędny
             const err = !onnx ? 'Brak pliku .onnx (model głosu)'
                 : !tokens ? 'Brak pliku tokens.txt — wybrałeś tylko model.onnx? Wybierz cały folder lub wskaż też tokens.txt.'
                 : (onnx.size < 1024 * 1024) ? 'Plik .onnx wygląda na zbyt mały — to nie jest model głosu'
                 : null;
             if (err) return '⛔ ' + err;
-            const base = String(onnx.name || 'wlasny-glos').replace(/\.onnx$/i, '');
+            let base = String(plikOnnx.name || 'wlasny-glos').replace(/\.onnx$/i, '');
+            if (/^model$/i.test(base)) base = String(plikOnnx.webkitRelativePath || '').split('/').at(-2) || base;   // „model.onnx” ma co drugi głos — nazwa folderu
+            const lang = baza((opis && ((opis.language && opis.language.code) || (opis.espeak && opis.espeak.voice))) || '');
             const id = 'v' + Date.now() + (nr ? '_' + nr : '');
             if (customStatus) customStatus.textContent = 'Zapisuję model „' + base + '” (' + fmtBytes(onnx.size) + ')…';
             try {
                 const { list } = await loadVoiceState();
+                // [AGENT-EXP] 2026-12-26: ten sam folder wskazany drugi raz nie robi kopii (ten sam rozmiar i treść)
+                const skrot = async (b) => new Uint32Array(await crypto.subtle.digest('SHA-256', b instanceof Blob ? await b.arrayBuffer() : b)).join();
+                for (const v of list.filter((x) => x.sizeOnnx === onnx.size)) {
+                    const stary = await voiceGet(voiceIdKey(v.id, 'model.onnx'));
+                    if (stary && await skrot(stary) === await skrot(onnx)) return '• „' + base + '” już jest na liście (jako „' + v.name + '”).';
+                }
                 await voicePut(voiceIdKey(id, 'model.onnx'), onnx);
                 await voicePut(voiceIdKey(id, 'tokens.txt'), tokens);
                 if (json) await voicePut(voiceIdKey(id, 'model.onnx.json'), json); else await voiceDel(voiceIdKey(id, 'model.onnx.json'));
-                const meta = { enabled: true, id, name: base, sizeOnnx: onnx.size, savedAt: Date.now() };
-                saveList(list.concat([{ id, name: base, sizeOnnx: onnx.size, savedAt: meta.savedAt }]));
+                const meta = { enabled: true, id, name: base, sizeOnnx: onnx.size, savedAt: Date.now(), lang };
+                saveList(list.concat([{ id, name: base, sizeOnnx: onnx.size, savedAt: meta.savedAt, lang }]));
                 await new Promise((res) => chrome.storage.local.set({ customVoice: meta, ttsEngine: 'sherpa' }, res));   // [AGENT-EXP] 2026-11-29: + silnik
                 try { chrome.runtime.sendMessage({ action: 'TTS_RESTART_OFFSCREEN' }); } catch (e2) {}
                 refreshCustomVoiceUi();
@@ -660,18 +784,12 @@ async function init() {
     const censorSpeech = $('censorSpeechCheck');
     const censorModeSel = $('censorModeSelect');
     const censorWords = $('censorCustomWords');
-censorWords.addEventListener('input', () => {
-    saveSettings({ censorCustomWords: censorWords.value });
-});
-censorWords.addEventListener('change', () => {
-    saveSettings({ censorCustomWords: censorWords.value });
-});
     if (censorSpeech && censorModeSel && censorWords) {
         const censorStatus = $('censorStatus');
-        const CENSOR_STATUS_FALLBACK = '✓ Aktywna: przekleństwa usuwane we wszystkich obsługiwanych językach + Twoje własne słowa.';
+        const CENSOR_STATUS_FALLBACK = '✓ Cenzor wycina przekleństwa w języku lektora + Twoje własne słowa.';
         let censorInfo = null; // { languages, words } — dociągane z censor.js (silnik)
         const censorActiveText = () => (censorInfo && censorInfo.languages)
-            ? ('✓ Aktywna: ' + censorInfo.languages + ' języków, ' + censorInfo.words + ' słów + Twoje własne.')
+            ? ('✓ Cenzor dla języka lektora: ' + censorInfo.words + ' słów z listy + Twoje własne.')
             : CENSOR_STATUS_FALLBACK;
         const syncCensorUi = (on) => {
             censorSpeech.checked = !!on;
@@ -689,14 +807,12 @@ censorWords.addEventListener('change', () => {
         try {
             chrome.runtime.sendMessage({ action: 'CENSOR_STATS' }, (resp) => {
                 if (chrome.runtime.lastError) return;
-                if (!resp || !resp.languages) return;
-                censorInfo = { languages: resp.languages, words: resp.words || 0 };
-                const scopeNote = $('censorScopeNote');
-                if (scopeNote) {
-                    scopeNote.textContent = 'Jeden cenzor i jedna lista słów: '
-                        + resp.languages + ' języków, ' + (resp.words || 0) + ' słów + Twoje własne'
-                        + ' — w mowie lektora i/lub w dźwięku filmu. Czasy ciszy: Ustawienia → 🤬 Cenzor.';
+                if (!resp || !resp.ok) return;
+                if (!resp.languages) {   // [AGENT-EXP] 2026-12-26: brak gotowej listy
+                    if (censorStatus) censorStatus.textContent = 'Dla tego języka nie ma jeszcze gotowej listy przekleństw — wpisz własne słowa po przecinku.';
+                    return;
                 }
+                censorInfo = { languages: resp.languages, words: resp.words || 0 };
                 if (censorSpeech.checked
                     && (!censorStatus || censorStatus.textContent === CENSOR_STATUS_FALLBACK
                         || (self.MLi18n && censorStatus.textContent === self.MLi18n.t(CENSOR_STATUS_FALLBACK)))) {   // [AGENT-EXP] 2026-10-21: tekst bywa już po angielsku
@@ -713,10 +829,10 @@ censorWords.addEventListener('change', () => {
             saveSettings({ censorMode: censorModeSel.value });
             if (censorStatus) censorStatus.textContent = '✓ Tryb cenzury zapisany: ' + censorModeSel.options[censorModeSel.selectedIndex].text;
         });
-        censorWords.addEventListener('input', debounce(() => {
+        censorWords.addEventListener('input', () => {   // zapis od razu: popup może się zamknąć zaraz po wpisaniu
             saveSettings({ censorCustomWords: censorWords.value });
             if (censorStatus) censorStatus.textContent = '✓ Własne słowa zapisane (lektor: od następnej kwestii, dźwięk filmu: od razu).';
-        }, 500));
+        });
         // [FIX 2026-11-02] JEDEN cenzor: wyciszanie oryginalnego dźwięku filmu (dawniej osobny cenzor w Ustawieniach)
         [['cenzorOnCheck', 'cenzorOn'], ['cenzorLiveCheck', 'cenzorLive']].forEach(([id, key]) => {
             const box = $(id);
@@ -809,6 +925,21 @@ censorWords.addEventListener('change', () => {
         } catch (e) {}
         box.addEventListener('change', () => saveSettings({ lektorPanelOn: box.checked }));
     })();
+
+    // [AGENT-EXP] 2026-12-27: odstępy paska lektora od brzegów filmu — osobno dla serwisu z otwartej karty (assets/lektor_bar.js, ODST)
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+        let host = '';
+        try { host = new URL(tabs[0].url).hostname; } catch (e) {}
+        const serwis = /(^|\.)(primevideo|amazon)\.com$/.test(host) ? 'Prime' : /(^|\.)netflix\.com$/.test(host) ? 'Nf' : '';
+        if (!serwis || !$('barOdstepy')) return;
+        $('barOdstepy').style.display = '';
+        [['barLewy', 'L'], ['barPrawy', 'R']].forEach(([id, strona]) => {
+            const sl = $(id), key = 'lektorBar' + serwis + strona;
+            const show = () => { $(id + 'Val').textContent = sl.value + ' px'; };
+            chrome.storage.local.get(key, (r) => { sl.value = Number(r && r[key]) || 0; show(); });
+            sl.addEventListener('input', () => { show(); saveSettings({ [key]: Number(sl.value) }); });
+        });
+    });
 
     // Sklep głosów: katalog 1100+ języków (MMS + Piper) z pobieraniem w aplikacji.
     initLangStore();
@@ -943,9 +1074,9 @@ censorWords.addEventListener('change', () => {
             chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
                 const t = tabs && tabs[0];
                 if (!t) return;
-                chrome.storage.local.get('enabled', (st) => {
-                    // lektor wyłączony = nic nie pobieramy (jakby rozszerzenia nie było)
-                    if (st && st.enabled === false) { fullSet('Lektor jest wyłączony — włącz go, żeby pobrać napisy.'); return; }
+                chrome.storage.local.get(['enabled', 'cenzorOn'], (st) => {
+                    // lektor i cenzor wyłączone = nic nie pobieramy (jakby rozszerzenia nie było); [AGENT-EXP] 2026-12-21: + cenzor
+                    if (st && st.enabled === false && st.cenzorOn === false) { fullSet('Lektor jest wyłączony — włącz go, żeby pobrać napisy.'); return; }
                     fullSet('Pobieram napisy…');
                     chrome.tabs.sendMessage(t.id, { action: 'LOAD_FULL_SUBS' }, { frameId: 0 }, (r) => {
                         if (chrome.runtime.lastError || !r) {   // brak obsługi na tej stronie → Łowca, potem uniwersalnie
@@ -1005,61 +1136,17 @@ censorWords.addEventListener('change', () => {
         });
     }
 
-    // === Test lektora: INIT_TTS → TTS_PLAY i pokaż odpowiedź serwera ===
+    // === Test lektora (test_lektora.js) ===
     const testBtn = $('testBtn');
     const testStatus = $('testStatus');
     const testDetail = $('testDetail');
     if (testBtn) {
-        testBtn.addEventListener('click', () => {
-            testStatus.textContent = '…uruchamiam silnik…';
-            testDetail.style.display = 'none';
-            testBtn.disabled = true;
-            const showErr = (label, resp) => {
-                testStatus.textContent = resp && resp.status ? resp.status : 'błąd';
-                if (resp && resp.error) {
-                    testDetail.className = 'footnote err pre';
-                    testDetail.textContent = label + '\n' + resp.error;
-                    testDetail.style.display = 'block';
-                } else {
-                    testDetail.style.display = 'none';
-                }
-            };
-            // 1) INIT_TTS — buduje sesję Piper (może potrwać ~1-3 s)
-            chrome.runtime.sendMessage({ action: 'INIT_TTS' }, (resp1) => {
-                console.log('[Test] INIT_TTS ->', resp1);
-                if (resp1 && (resp1.status === 'error' || resp1.error)) {
-                    showErr('[INIT_TTS — błąd uruchamiania silnika]', resp1);
-                    testBtn.disabled = false;
-                    return;
-                }
-                if (!resp1) {
-                    testStatus.textContent = 'brak odpowiedzi INIT_TTS';
-                    testBtn.disabled = false;
-                    return;
-                }
-                // 2) TTS_PLAY z tekstem testowym
-                chrome.runtime.sendMessage({
-                    action: 'TTS_PLAY',
-                    id: 'test_' + Date.now(),
-                    text: 'To jest test lektora.',
-                    durationMs: 0
-                }, (resp2) => {
-                    console.log('[Test] TTS_PLAY ->', resp2);
-                    if (!resp2) {
-                        testStatus.textContent = 'brak odpowiedzi (SW uspiony?)';
-                        return;
-                    }
-                    if (resp2.status === 'error' || resp2.error) {
-                        showErr('[TTS_PLAY]', resp2);
-                    } else {
-                        testStatus.textContent = resp2.status || 'ok';
-                        testDetail.className = 'footnote ok pre';
-                        testDetail.textContent = 'Jeśli słyszysz głos — działa. Jeśli nie — sprawdź głośność / ustaw głos w popupie.';
-                        testDetail.style.display = 'block';
-                    }
-                    testBtn.disabled = false;
-                });
-            });
+        testBtn.addEventListener('click', async () => {
+            testBtn.disabled = true; testStatus.textContent = '…uruchamiam silnik…'; testDetail.style.display = 'block';
+            const w = await testLektora((l) => pokazLinie(testDetail, 'footnote', l));
+            testStatus.textContent = { ok: 'działa', warn: 'działa, ale…', err: 'nie działa' }[w.cls];
+            pokazLinie(testDetail, 'footnote ' + (w.cls === 'ok' ? 'ok' : 'err'), w.linie);
+            testBtn.disabled = false;
         });
     }
 
@@ -1195,7 +1282,7 @@ censorWords.addEventListener('change', () => {
                 // Zatrzymanie NIE eksportuje (koniec z okienkiem „Zapisz plik") — nagranie
                 // zostaje zbuforowane w IndexedDB. Zapis: przycisk „⬇ Zapisz nagranie" na
                 // stronie. Bufor czyści się sam: nowe nagrywanie go zastępuje, a nagrania
-                // starsze niż 72 h są usuwane automatycznie.
+                // starsze niż czas z Ustawień (domyślnie 72 h) są usuwane automatycznie.
                 if (recDetail) recDetail.textContent = 'Nagranie (' + cnt + ' kwestii) zbuforowane — zapisz przyciskiem ⬇ na stronie.';
             });
         }
@@ -1223,123 +1310,7 @@ censorWords.addEventListener('change', () => {
     const fileSubsStatus = $('fileSubsStatus');
     const fileSubsDetail = $('fileSubsDetail');
     const FILE_DETAIL_DEFAULT = 'Napisy z pliku należą do filmu w tej karcie (inne strony ich nie czytają; po powrocie do filmu wracają). Odtwórz film — lektor czyta wg czasu z pliku, suwak nagrywa jak zawsze.';
-    const fileTs = (s) => {
-        s = String(s || '').trim().replace(',', '.');
-        const p = s.split(':').map(Number);
-        if (p.some((n) => isNaN(n))) return -1;
-        if (p.length === 3) return Math.round((p[0] * 3600 + p[1] * 60 + p[2]) * 1000);
-        if (p.length === 2) return Math.round((p[0] * 60 + p[1]) * 1000);
-        return -1;
-    };
-    const fileClean = (t) => String(t || '')
-        .replace(/\{[^}]*\}/g, ' ')   // tagi ASS {\...}
-        .replace(/<[^>]+>/g, ' ')     // tagi HTML
-        .replace(/\\N|\\n/gi, ' ')    // łamania linii ASS
-        .replace(/\s+/g, ' ').trim();
-    // Filtr SRT (jak w skrypcie 2.9): naprawia czasy zepsute przez tłumacza, odkleja numery
-    // napisów od tekstu („przyszłość. 104”) i składa czysty SRT — lektor nie czyta numerów.
-    const SRT_TS = '(\\d{1,2})\\s*:\\s*(\\d{2})\\s*:\\s*(\\d{2})\\s*[,.]\\s*(\\d{1,3})';
-    const SRT_ARROW_FIX = new RegExp(SRT_TS + '\\s*(?:-+\\s*>|[–—]+\\s*>?|→|>)\\s*' + SRT_TS, 'g');
-    const SRT_TIME_LINE = /^\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}$/;
-    function srtFilter(text) {
-        const fmt = (h, m, s, f) => String(h).padStart(2, '0') + ':' + m + ':' + s + ',' + String(f).padEnd(3, '0');
-        const t = String(text || '').replace(/\r/g, '')
-            .replace(SRT_ARROW_FIX, (_, h1, m1, s1, f1, h2, m2, s2, f2) => '\n' + fmt(h1, m1, s1, f1) + ' --> ' + fmt(h2, m2, s2, f2) + '\n')
-            .replace(/[ \t]+(\d+)[ \t]*\n(?=\d{2}:\d{2}:\d{2},\d{3} --> )/g, '\n$1\n');
-        const cues = [];
-        let cur = null, lastNum = null;
-        for (const raw of t.split('\n')) {
-            const l = raw.trim();
-            if (SRT_TIME_LINE.test(l)) { if (cur) cues.push(cur); cur = { time: l, text: [], num: lastNum }; lastNum = null; continue; }
-            if (!l) continue;
-            if (/^\d+$/.test(l)) { lastNum = +l; continue; }
-            if (cur) cur.text.push(l);
-        }
-        if (cur) cues.push(cur);
-        const out = [];
-        cues.forEach((c, k) => {
-            // Usuwa tylko liczbę równą numerowi tej/następnej kwestii — „Mam 25 lat” zostaje
-            const own = c.num != null ? c.num : (cues[k - 1] && cues[k - 1].num != null ? cues[k - 1].num + 1 : null);
-            let txt = c.text.join('\n');
-            if (own != null) {
-                txt = txt.replace(/[ \t]+(\d{1,5})$/, (m, n) => (+n === own + 1 ? '' : m))
-                    .replace(/^(\d{1,5})[ \t]+/, (m, n) => (+n === own ? '' : m));
-            }
-            txt = txt.trim();
-            if (txt) out.push((out.length + 1) + '\n' + c.time + '\n' + txt + '\n');
-        });
-        return out.join('\n');
-    }
-    function parseSubsFile(raw) {
-        // SRT (z godzinami w czasie, bez nagłówka WEBVTT) najpierw przez filtr; gdy nic nie zostanie — oryginał.
-        if (/\d{1,2}\s*:\s*\d{2}\s*:\s*\d{2}\s*[,.]\s*\d{1,3}/.test(raw) && !/^﻿?\s*WEBVTT/.test(raw)) {
-            const f = srtFilter(raw);
-            if (f.trim()) raw = f;
-        }
-        const lines = String(raw || '').replace(/\r/g, '').split('\n');
-        const cues = [];
-        // 1) SRT / WebVTT / SBV / SUB (MicroDVD) / SMI / LRC / DFXP-TTML — linia „start --> end”
-        const arrow = /(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})/;
-        for (let i = 0; i < lines.length; i++) {
-            const m = lines[i].match(arrow);
-            if (!m) continue;
-            const startMs = fileTs(m[1]), endMs = fileTs(m[2]);
-            if (startMs < 0 || endMs <= startMs) continue;
-            // Kwestia kończy się na pustej linii ALBO na czasie następnej kwestii (pliki bez pustych
-            // linii, np. po tłumaczeniu) — wtedy numer tuż przed czasem też nie należy do tekstu.
-            const buf = [];
-            for (let j = i + 1; j < lines.length && lines[j].trim() && !arrow.test(lines[j]); j++) buf.push(lines[j].trim());
-            if (buf.length && /^\d+$/.test(buf[buf.length - 1]) && i + buf.length + 1 < lines.length && arrow.test(lines[i + buf.length + 1])) buf.pop();
-            const t = fileClean(buf.join(' '));
-            if (t) cues.push({ startMs, endMs, text: t });
-        }
-        // 2) ASS / SSA — linie „Dialogue:”
-        if (!cues.length) {
-            for (const line of lines) {
-                if (!/^Dialogue:/i.test(line)) continue;
-                const f = line.split(',');
-                if (f.length < 10) continue;
-                const startMs = fileTs(f[1]), endMs = fileTs(f[2]);
-                if (startMs < 0 || endMs <= startMs) continue;
-                const t = fileClean(f.slice(9).join(','));
-                if (t) cues.push({ startMs, endMs, text: t });
-            }
-        }
-        // 3) SUB MicroDVD „{start}{end}tekst” (klatki → ms przy 23.976 fps)
-        if (!cues.length) {
-            const fps = 23.976;
-            for (const line of lines) {
-                const m = line.match(/^\{(\d+)\}\{(\d+)\}(.*)$/);
-                if (!m) continue;
-                const startMs = Math.round((+m[1] / fps) * 1000), endMs = Math.round((+m[2] / fps) * 1000);
-                if (!(endMs > startMs)) continue;
-                const t = fileClean(m[3].replace(/\|/g, ' '));
-                if (t) cues.push({ startMs, endMs, text: t });
-            }
-        }
-        // 4) Zwykły TXT bez czasów — jedna kwestia na linię, 3 s każda po kolei
-        if (!cues.length) {
-            const txtLines = lines.map((l) => fileClean(l)).filter(Boolean);
-            if (txtLines.length >= 2) {
-                let t = 0;
-                for (const l of txtLines) {
-                    cues.push({ startMs: t, endMs: t + 3000, text: l });
-                    t += 3000;
-                }
-            }
-        }
-        cues.sort((a, b) => a.startMs - b.startMs);
-        return cues;
-    }
-    async function readSubsFile(file) {
-        const buf = await file.arrayBuffer();
-        let raw = new TextDecoder('utf-8').decode(buf);
-        if (raw.includes('\uFFFD')) {
-            // Polskie napisy bywają w CP1250 — gdy UTF-8 daje krzaki, próbujemy tej strony kodowej.
-            try { raw = new TextDecoder('windows-1250').decode(buf); } catch (err) { /* ignore */ }
-        }
-        return parseSubsFile(raw);
-    }
+    const readSubsFile = async (file) => parseSubsFile(await tekstPliku(file));
     // [AGENT-EXP] 2026-10-17: plik należy do filmu w aktywnej karcie (page) — na innej stronie lektor go nie czyta,
     // po powrocie do filmu wraca (pamięć fileSubsMem w background).
     function fileSubsSet(data, cb) {
@@ -1490,7 +1461,7 @@ censorWords.addEventListener('change', () => {
     function dbUseCues(it, cues) {
         const name = (it.title || it.release) + ' [' + (it.lang || '?') + ']';
         chrome.runtime.sendMessage({ action: 'SUBSDB_PREPARE', tabId: dbTabId }, () => { void chrome.runtime.lastError; });
-        if (/^pl/.test(it.lang || '')) {
+        if (MLi18n.isTgt(it.lang)) {
             fileSubsSet({ name: '🌐 ' + name, cues, loadedAt: Date.now() }, () => refreshFileSubsStatus());   // [AGENT-EXP] karta
             dbDetail.textContent = '✅ Wczytano ' + cues.length + ' kwestii (' + it.providerName + '). Gdy lektor się spieszy lub spóźnia — użyj „Przesunięcie napisów”, albo wybierz inne wydanie.';
         } else {
@@ -1517,7 +1488,7 @@ censorWords.addEventListener('change', () => {
             row.className = 'db-row';   // [VOX] wygląd i podświetlenie w popup.css
             const lang = document.createElement('b');
             lang.textContent = '[' + (it.lang || '?').toUpperCase() + '] ';
-            lang.className = /^pl/.test(it.lang || '') ? 'lang-pl' : 'lang-x';
+            lang.className = MLi18n.isTgt(it.lang) ? 'lang-pl' : 'lang-x';
             row.appendChild(lang);
             row.appendChild(document.createTextNode(it.title || '?'));
             const sub = document.createElement('div');
@@ -1838,7 +1809,7 @@ function langVoiceName(m, url, type) {
 const MATCHA_REPO = 'https://huggingface.co/machinekind/Matcha-TTS-PL-Edge-v2/resolve/main/';
 const MATCHA_REPO_V1 = 'https://huggingface.co/machinekind/Matcha-TTS-PL-Edge/resolve/main/';   // [AGENT-EXP] 2026-11-25: głosy _3
 const MATCHA_REPO_PL = 'https://huggingface.co/machinekind/Matcha-TTS-PL/resolve/main/';   // [AGENT-EXP] 2026-11-25: głosy _1 (jeden plik)
-const matchaRepoName = (e) => e.full ? 'Matcha-TTS-PL' : e.det ? 'Matcha-TTS-PL-Edge' : 'Matcha-TTS-PL-Edge-v2';
+const matchaRepoName = (e) => e.pliki ? e.url.split('/').slice(3, 5).join('/') : 'machinekind/' + (e.full ? 'Matcha-TTS-PL' : e.det ? 'Matcha-TTS-PL-Edge' : 'Matcha-TTS-PL-Edge-v2');
 const MATCHA_FILES = ['voices.json', 'encoder_sdp_int8.onnx', 'decoder_t4_int8.onnx', 'vocoder.onnx'];   // [AGENT-EXP] 2026-10-24: INT8 osobno od F32 (~27 MB)
 const MATCHA_STORE = [   // [AGENT-EXP] 2026-12-06: bez starszych głosów _1 i _2
     // [AGENT-EXP] 2026-11-25: głosy _3 (repo Matcha-TTS-PL-Edge, 2026-11-23) — zwykły koder (det), bez stochastycznego rytmu
@@ -1851,11 +1822,32 @@ const MATCHA_STORE = [   // [AGENT-EXP] 2026-12-06: bez starszych głosów _1 i 
     { id: 'matcha-male_voxcpm_4_pelny', mv: 'male_voxcpm_4_pelny', voice: 'Matcha 🌐 męski 4 pełny — jeden plik (male_voxcpm_4, Matcha-TTS-PL)', full: true, sizeMb: 88, url: MATCHA_REPO_PL + 'onnx/male_voxcpm_4/' } // [AGENT-EXP] 2026-11-29: female_voxcpm_3 przemianowany w repo na male_voxcpm_4
     // [AGENT-EXP] 2026-12-18: usunięty z „Języków świata” wpis 'michalmatcha PL' (na prośbę użytkownika); michalmatcha 2 zostaje
     , { id: 'matcha-michalmatcha2', mv: 'michalmatcha2', voice: 'Matcha 🌐 michalmatcha2 PL — INT8 (michalmatcha2, buteleczka23)', lbl: 'michalmatcha 2 PL', det: true, noInt8: true, sizeMb: 88, url: 'https://huggingface.co/buteleczka23/glosy-lektorow/resolve/main/michalmatcha2/' } // [AGENT-EXP] 2026-12-16: tylko F32
-].map((e) => Object.assign({ type: 'matcha', dl: true, name: 'Polish', iso: 'pl', country: 'PL', region: 'Europe', sizeMb: 27, url: MATCHA_REPO + e.mv + '/' }, e));
+].map((e) => Object.assign({ type: 'matcha', dl: true, name: 'Polish', iso: 'pl', country: 'PL', region: 'Europe', sizeMb: 27, url: MATCHA_REPO + e.mv + '/' }, e))
+    // [AGENT-EXP] 2026-12-26: inne języki (matcha_web/jezyki.js) — układ „jeden plik”; wokoder Vocos dociąga engine.js przy pierwszym czytaniu
+    .concat(Object.entries(GLOSY_JEZYKOW).map(([mv, g]) => ({ type: 'matcha', dl: true, full: true, name: g.name, iso: g.lang, country: '', region: ['zh', 'fa', 'ur', 'ja', 'vi'].includes(g.lang) ? 'Asia' : g.lang === 'ak' ? 'Africa' : 'Europe',
+        id: 'matcha-' + mv, mv, lbl: g.name + ' — ' + g.nazwa, voice: 'Matcha 🌐 ' + g.nazwa, sizeMb: g.mb, url: g.url, pliki: g.pliki })));
 // [AGENT-EXP] 2026-10-24: w „Językach świata” dwie pozycje na głos: INT8 (wariant 'kombi') i F32 (wariant 'cpu_fp32',
 // wszystko na procesorze), ok. 85 MB. Pliki obok INT8 ('matcha/<głos>/encoder_sdp.onnx' itd.), znacznik '_ok32'.
 // voices.json i wokoder są wspólne: F32 dociąga je, gdy ich brak (działa bez INT8), kasowanie zostawia je drugiemu.
 // Pobranie wariantu od razu go włącza; przy dwóch dostępnych przełącza „Włącz” (lista w popupie usunięta 2026-11-02).
+// [AGENT-EXP] 2026-12-26: Kokoro, Kitten, MeloTTS i Africa TTS — jeden wiersz na model i język; ⬇ pobiera i od razu włącza pierwszy głos, resztę wybiera się z listy głosów
+const JEZ_EN = new Intl.DisplayNames(['en'], { type: 'language' });
+const KOKORO_STORE = Object.entries(GLOSY_KOKORO).filter(([id, g], i, w) => w.findIndex(([x, y]) => y.lang === g.lang && plikiKokoro('web:' + x).at(-1)[0] === plikiKokoro('web:' + id).at(-1)[0] && x.split('/')[0] === id.split('/')[0] && (g.silnik !== 'africa' || y.jez === g.jez)) === i)
+    .map(([id, g]) => ({ type: 'kokoro', dl: true, id: 'kokoro-' + id, glos: 'web:' + id, voice: g.nazwa.split(' — ')[0] + ' 🌐', name: g.silnik === 'africa' ? g.nazwa.split(' — ')[1] : JEZ_EN.of(g.lang), iso: g.lang, country: '',
+        region: g.silnik === 'africa' || g.lang === 'sw' ? 'Africa' : ['zh', 'ja', 'ko', 'hi'].includes(g.lang) ? 'Asia' : 'Europe', sizeMb: Math.round(plikiKokoro('web:' + id).reduce((s, x) => s + x[1], 0) / 1e6) }));
+async function kokoroWlacz(entry) {
+    LANG_STORE.busy[entry.id] = true;
+    langRender();
+    let t = '';
+    try {
+        await pobierzWszystkie(plikiKokoro(entry.glos), { onProg: (n, razem) => { const s = '⬇ „' + entry.voice + '”: ' + fmtBytes(n) + ' / ' + fmtBytes(razem) + '…'; if (s !== t) langStatus(t = s); } });
+        await chrome.storage.local.set({ ttsEngine: 'kokoro', kokoroVoice: entry.glos });
+        t = '✓ „' + entry.voice + '” pobrany i włączony. Inne głosy tego modelu są na liście głosów wyżej.';
+    } catch (e) { t = '⛔ Pobieranie nieudane: ' + ((e && e.message) || e); }
+    delete LANG_STORE.busy[entry.id];
+    langRender();
+    langStatus(t);
+}
 const MATCHA_SHARED = ['voices.json', 'vocoder.onnx'];
 const MATCHA_F32_FILES = ['voices.json', 'vocoder.onnx', 'encoder_sdp.onnx', 'decoder_t4.onnx'];
 const MATCHA_F32_STORE = MATCHA_STORE.filter((e) => !e.full).map((e) => Object.assign({}, e, { id: e.id + '-f32', f32: true, sizeMb: e.det ? 88 : 89,
@@ -1864,7 +1856,7 @@ const MATCHA_F32_STORE = MATCHA_STORE.filter((e) => !e.full).map((e) => Object.a
 const MATCHA_DET_FILES = ['voices.json', 'encoder_int8.onnx', 'decoder_t4_int8.onnx', 'vocoder.onnx'];
 const MATCHA_DET_F32_FILES = ['voices.json', 'vocoder.onnx', 'encoder.onnx', 'decoder_t4.onnx'];
 const MATCHA_FULL_FILES = ['voices.json', 'matcha_pl_t4.onnx'];   // [AGENT-EXP] 2026-11-25
-const matchaFiles = (entry) => entry.full ? MATCHA_FULL_FILES : entry.det ? (entry.f32 ? MATCHA_DET_F32_FILES : MATCHA_DET_FILES) : (entry.f32 ? MATCHA_F32_FILES : MATCHA_FILES);
+const matchaFiles = (entry) => entry.pliki ? Object.keys(entry.pliki) : entry.full ? MATCHA_FULL_FILES : entry.det ? (entry.f32 ? MATCHA_DET_F32_FILES : MATCHA_DET_FILES) : (entry.f32 ? MATCHA_F32_FILES : MATCHA_FILES);
 // [AGENT-EXP] 2026-11-25: głosy Matcha spoza katalogu, wczytane z folderu — zapamiętane w 'matchaImported' [{ mv, det }],
 // dopisywane do katalogu (🗑 / Włącz w „Języki świata”) i do listy głosów lektora.
 function matchaAddExtra(mv, det, full) {
@@ -1899,7 +1891,7 @@ async function matchaRefreshState() {
         LANG_STORE.matcha[e.id] = st;
     }
 }
-async function matchaDownload(entry) {
+async function matchaDownload(entry, bezWlaczania) {   // [AGENT-EXP] 2026-12-26: bezWlaczania = głos już wybrany na liście
     LANG_STORE.busy[entry.id] = true;
     langRender();
     try {
@@ -1911,17 +1903,17 @@ async function matchaDownload(entry) {
             if (!have) files.push(f);
         }
         for (const f of files) {
-            const data = await langFetchProgress(entry.url + f, (n, total) => {
+            const data = await langFetchProgress((entry.pliki ? adresPliku(entry, f) : entry.url + f), (n, total) => {
                 langStatus('⬇ „' + entry.voice + '”: ' + f + ' ' + fmtBytes(n) + (total ? ' / ' + fmtBytes(total) : '') + ' (' + (got.length + 1) + '/' + files.length + ')…');
             });
             if (/\.onnx$/.test(f) && !(data && data.length > 1024 * 1024 && data[0] === 0x08)) throw new Error(f + ' nie wygląda na model ONNX');
             got.push([f, data]);
         }
         langStatus('💾 Zapisuję „' + entry.voice + '” w pamięci rozszerzenia…');
-        for (const [f, data] of got) await voicePut('matcha/' + entry.mv + '/' + f, data);
+        for (const [f, data] of got) await voicePut('matcha/' + entry.mv + '/' + f, data.length > 1e8 ? new Blob([data]) : data);   // [AGENT-EXP] 2026-12-26: limit 127 MB na tablicę w IndexedDB
         await voicePut(matchaOkKey(entry), Date.now());
         if (!entry.full) await matchaSetTryb(entry.f32 ? 'cpu_fp32' : 'kombi');   // [AGENT-EXP] 2026-10-24: pobrany wariant od razu w użyciu (2026-11-25: nie dla jednego pliku)
-        await new Promise((res) => chrome.storage.local.set({ ttsEngine: 'matcha', matchaVoice: 'web:' + entry.mv }, res));   // [AGENT-EXP] 2026-11-29: od razu silnik + głos
+        if (!bezWlaczania) await new Promise((res) => chrome.storage.local.set({ ttsEngine: 'matcha', matchaVoice: 'web:' + entry.mv }, res));   // [AGENT-EXP] 2026-11-29: od razu silnik + głos
         langStatus('✓ „' + entry.voice + '” pobrany i włączony (' + (entry.full ? 'jeden plik, na procesorze' : entry.f32 ? 'F32, wszystko na procesorze' : 'INT8') + '). Silnik mowy: Matcha, głos 🌐 ' + entry.mv + '.');
     } catch (e) {
         langStatus('⛔ Pobieranie nieudane: ' + ((e && e.message) || e));
@@ -1985,7 +1977,7 @@ async function matchaDelete(entry) {
     let other = false;   // [AGENT-EXP] 2026-10-24: INT8 i F32 osobno; wspólne pliki zostają, gdy drugi wariant jest pobrany
     try { other = !!(await voiceGet(matchaOtherOkKey(entry))); } catch (err) {}
     if (entry.full) {   // [AGENT-EXP] 2026-11-25: jeden plik — skasuj wszystko głosu
-        for (const f of MATCHA_FULL_FILES.concat(['matcha_pl_t2.onnx'])) await voiceDel('matcha/' + entry.mv + '/' + f);
+        for (const f of matchaFiles(entry).concat(['matcha_pl_t2.onnx'])) await voiceDel('matcha/' + entry.mv + '/' + f);
         await voiceDel(matchaOkKey(entry));
         await matchaRefreshState();
         langRender();
@@ -2063,7 +2055,7 @@ const SUPERTONIC_CACHE = 'supertonic-assets-supertonic-3';
 const SUPERTONIC_BASE = 'https://huggingface.co/Supertone/supertonic-3/resolve/main/';
 const SUPERTONIC_FILES = ['onnx/tts.json', 'onnx/unicode_indexer.json', 'onnx/duration_predictor.onnx', 'onnx/text_encoder.onnx',
     'onnx/vocoder.onnx', 'onnx/vector_estimator.onnx', 'voice_styles/M1.json', 'voice_styles/M2.json', 'voice_styles/F1.json', 'voice_styles/F2.json'];
-const SUPERTONIC_STORE = [{ id: 'supertonic-3', type: 'supertonic', dl: true, voice: 'Supertonic 3 🌐 (męski 1, 2 · żeński 1, 2)',
+const SUPERTONIC_STORE = [{ id: 'supertonic-3', type: 'supertonic', dl: true, voice: 'Supertonic 3 🌐 (męski 1–5 · żeński 1–5)',
     name: 'Polish', iso: 'pl', country: 'PL', region: 'Europe', sizeMb: 380, url: SUPERTONIC_BASE }];
 const supertonicUrl = (f) => SUPERTONIC_BASE + f + '?download=1';
 // stan: 'ok' (wszystkie pliki w pamięci), 'part' (część), '' (brak)
@@ -2113,7 +2105,7 @@ async function supertonicDownload(entry) {
     }
 }
 async function supertonicDelete() {
-    try { await caches.delete(SUPERTONIC_CACHE); } catch (e) {}
+    try { const c = await caches.open(SUPERTONIC_CACHE); for (const r of await c.keys()) if (!/moj(~|%7E)/i.test(r.url)) await c.delete(r); } catch (e) {}   // [AGENT-EXP] 2026-12-26: własne głosy z folderu zostają
     await supertonicRefreshState();
     langRender();
 }
@@ -2122,6 +2114,7 @@ async function supertonicDelete() {
 // tarballa (…/vits-piper-<język>-<głos>.tar.bz2 → repo csukuangfj/vits-piper-…),
 // więc mapa działa niezależnie od formatu id w katalogu (piper-… / vits-piper-…).
 function langPiperUrl(entry) {
+    if (/\.onnx$/.test(entry.url)) return { onnx: entry.url, tokens: entry.url + '.json', surowy: true };
     const m = /\/([^\/]+)\.tar\.bz2$/.exec(String(entry.url || ''));
     const repo = m ? m[1] : String(entry.id);
     const short = repo.replace(/^vits-piper-/, '');
@@ -2152,6 +2145,19 @@ function langVitsUrl(entry) {
 function langStatus(msg) {
     const el = $('langStoreStatus');
     if (el) el.textContent = msg;
+    if (window.mlPostep) window.mlPostep(msg);   // [AGENT-EXP] 2026-12-26: postęp także przy liście głosów
+}
+// [AGENT-EXP] 2026-12-26: polskie nazwy języków z przeglądarki (Intl), z kodu ISO w katalogu — „niemiecki” znajduje „German”
+let LANG_PL = new Intl.DisplayNames(['pl'], { type: 'language' });
+MLi18n.ready.then((l) => { if (l !== 'pl') LANG_PL = new Intl.DisplayNames([l, 'en'], { type: 'language' }); });   // [AGENT-EXP] 2026-12-26: nazwy w języku menu
+function langPl(iso) {
+    try { const n = LANG_PL.of(iso); return n === iso ? '' : n; } catch (e) { return ''; }   // kod nieznany / zły format
+}
+// [AGENT-EXP] 2026-12-26: puste szukanie = tylko głosy w języku lektora (MMS w innym alfabecie niż tłumaczenie odpada)
+const ZLY_ALFABET = /-script_(cyrillic|devanagari)$|^mms_(kmr|tuk)-script_arabic$|^mms_urd-script_latin$/;
+function wJezykuLektora(e) {
+    if (e.type === 'supertonic') return SUPERTONIC.includes(baza(MLi18n.tgt()));
+    return tenSam(e.iso, MLi18n.tgt()) && !ZLY_ALFABET.test(e.id);
 }
 function langRender() {
     try { refreshCustomVoiceUi(); if (window.mlVoiceRender) window.mlVoiceRender(); } catch (e) {}   // [AGENT-EXP] 2026-11-29: pobrane/skasowane Matchy od razu w pozostałych listach
@@ -2162,9 +2168,12 @@ function langRender() {
     const items = LANG_STORE.catalog.filter((e) => {
         if (f.type !== 'all' && e.type !== f.type) return false;
         if (f.region !== 'all' && e.region !== f.region) return false;
-        if (!q) return true;
-        return (e.name + ' ' + e.iso + ' ' + e.country + ' ' + e.id + ' ' + (e.voice || '')).toLowerCase().indexOf(q) >= 0;
+        if (!q) return f.region !== 'all' || wJezykuLektora(e);
+        return (e.name + ' ' + langPl(e.iso) + ' ' + e.iso + ' ' + e.country + ' ' + e.id + ' ' + (e.voice || '')).toLowerCase().indexOf(q) >= 0;
     });
+    // [AGENT-EXP] 2026-12-26: dokładny język na górze („EN” jest też w środku wielu nazw, a lista pokazuje 80 pozycji)
+    const trafiony = (e) => [e.iso.toLowerCase(), e.name.toLowerCase(), langPl(e.iso).toLowerCase()].includes(q);
+    if (q) items.sort((a, b) => trafiony(b) - trafiony(a));
     // Jednorazowe uzupełnienie listy regionów w filtrze.
     const regionSel = $('langRegionFilter');
     if (regionSel && regionSel.options.length <= 1) {
@@ -2184,10 +2193,10 @@ function langRender() {
         row.className = 'list-row';   // [VOX] wygląd w popup.css
         const label = document.createElement('span');
         label.className = 'name';
-        const tagMap = { mms: 'MMS', piper: 'PIPER', coqui: 'COQUI', cantonese: 'YUE', vits: 'VITS', matcha: 'MATCHA 🌐', supertonic: 'SUPERTONIC 🌐' };
+        const tagMap = { mms: 'MMS', piper: 'PIPER', coqui: 'COQUI', cantonese: 'YUE', vits: 'VITS', matcha: 'MATCHA 🌐', supertonic: 'SUPERTONIC 🌐', kokoro: '🌐' };
         const tag = tagMap[e.type] || 'VITS';
         // [AGENT-EXP] 2026-10-24: najpierw nazwa lektora, potem język (wcześniej same „Polish — PL [pl] · PIPER”)
-        label.textContent = (e.voice ? e.voice + ' · ' : '') + e.name + (e.country ? ' — ' + e.country : '') + (e.iso ? ' [' + e.iso + ']' : '') + ' · ' + tag;
+        label.textContent = e.type === 'supertonic' ? MLi18n.t(e.voice) + ' · ' + tagMap.supertonic : (e.voice ? e.voice + ' · ' : '') + (langPl(e.iso) ? langPl(e.iso) + ' / ' : '') + e.name + (e.country ? ' — ' + e.country : '') + (e.iso ? ' [' + e.iso + ']' : '') + ' · ' + tag;
         label.title = e.id + ' · ' + (e.sizeMb ? 'rozmiar spakowany: ' + e.sizeMb + ' MB' : '≈114 MB');
         row.appendChild(label);
         const btn = document.createElement('button');
@@ -2205,6 +2214,16 @@ function langRender() {
                     + 'Pobierz z HuggingFace (Supertone/supertonic-3), ok. ' + e.sizeMb + ' MB. Nie zamykaj popupu w trakcie.';
                 btn.addEventListener('click', () => supertonicDownload(e));
             }
+            row.appendChild(btn);
+            listEl.appendChild(row);
+            continue;
+        }
+        if (e.type === 'kokoro') {   // [AGENT-EXP] 2026-12-26
+            btn.className = 'mini';
+            btn.textContent = LANG_STORE.busy[e.id] ? '⏳' : '⬇';
+            btn.disabled = !!LANG_STORE.busy[e.id];
+            btn.title = 'Pobierz (ok. ' + e.sizeMb + ' MB) i włącz. Już pobrany włącza się od razu.';
+            btn.addEventListener('click', () => kokoroWlacz(e));
             row.appendChild(btn);
             listEl.appendChild(row);
             continue;
@@ -2234,8 +2253,8 @@ function langRender() {
             } else {
                 btn.textContent = LANG_STORE.busy[e.id] ? '⏳' : '⬇';
                 btn.disabled = !!LANG_STORE.busy[e.id];
-                btn.title = 'Pobierz z HuggingFace (machinekind/' + matchaRepoName(e) + '), ok. ' + e.sizeMb + ' MB'
-                    + (e.full ? ' — jeden plik, liczony na procesorze (wolniej niż głosy _2)' : '')
+                btn.title = 'Pobierz z HuggingFace (' + matchaRepoName(e) + '), ok. ' + e.sizeMb + ' MB'
+                    + (e.pliki ? '' : e.full ? ' — jeden plik, liczony na procesorze (wolniej niż głosy _2)' : '')
                     + (e.f32 ? ' — wariant F32, wszystko na procesorze (działa też bez INT8)' : '') + '; po pobraniu włącza się sam'   // [AGENT-EXP] 2026-10-24
                     + (e.f32 ? '' : '. Lektor pobierze go też sam przy pierwszym czytaniu');   // [AGENT-EXP] 2026-11-02
                 btn.addEventListener('click', () => matchaDownload(e));
@@ -2278,10 +2297,10 @@ function langRender() {
     if (!items.length) {
         const empty = document.createElement('div');
         empty.className = 'footnote';
-        empty.textContent = 'Brak wyników — zmień frazę lub filtry.';
+        empty.textContent = q ? 'Brak wyników — zmień frazę lub filtry.' : 'Dla tego języka nie ma tu głosu do pobrania — wybierz silnik „Głos przeglądarki”.';
         listEl.appendChild(empty);
     }
-    langStatus('Katalog: ' + LANG_STORE.catalog.length + ' głosów (~1100 języków MMS + Piper + Matcha 🌐 + Supertonic 🌐). Wpisz język i kliknij ⬇.');
+    langStatus('Katalog: ' + LANG_STORE.catalog.length + ' głosów (~1100 języków MMS, Piper, Matcha, Supertonic, Kokoro, Kitten, MeloTTS, Africa TTS). Widać głosy w języku lektora; inny język wpisz w pole wyżej.');
 }
 
 // fetch z paskiem postępu (onProg(pobrane, łącznie))
@@ -2312,12 +2331,12 @@ async function langFetchProgress(url, onProg) {
 
 // Pobranie języka → zapis w IndexedDB → dodanie na listę głosów → aktywacja.
 async function langDownload(entry) {
-    const label = entry.label || (entry.name + (entry.country ? ' (' + entry.country + ')' : ''));   // [AGENT-EXP] 2026-12-13: własna nazwa (michalvits PL)
+    const label = entry.label || (entry.name + (entry.country ? ' (' + entry.country + ')' : '') + (entry.type === 'piper' && entry.voice ? ' — ' + entry.voice : ''));   // [AGENT-EXP] 2026-12-13: własna nazwa (michalvits PL)
     LANG_STORE.busy[entry.id] = true;
     langRender();
     try {
         langStatus('⬇ Pobieram „' + label + '”…');
-        let onnxPath, tokensPath, jsonPath = null;
+        let onnxPath, tokensPath, jsonPath = null, surowy = false;
         const extra = []; // dodatkowe pliki (lexicon.txt, rule.fst — kantoński)
         if (entry.files) {   // [AGENT-EXP] 2026-12-13
             onnxPath = entry.files.onnx;
@@ -2330,6 +2349,7 @@ async function langDownload(entry) {
             const u = langPiperUrl(entry);
             onnxPath = u.onnx;
             tokensPath = u.tokens;
+            surowy = u.surowy;
         } else {
             // coqui + cantonese (lustro csukuangfj, pliki luźno)
             const u = langVitsUrl(entry);
@@ -2341,14 +2361,15 @@ async function langDownload(entry) {
                 extra.push({ key: 'rule.fst', url: u.base + 'rule.fst' });
             }
         }
-        const onnx = await langFetchProgress(onnxPath, (got, total) => {
+        let onnx = await langFetchProgress(onnxPath, (got, total) => {
             langStatus('⬇ „' + label + '”: ' + fmtBytes(got) + (total ? ' / ' + fmtBytes(total) : '') + '…');
         });
         // ONNX = protobuf: pierwszy bajt 0x08; odrzucamy pomyłkowe pobrania (strony błędów).
         if (!(onnx && onnx.length > 1024 * 1024 && onnx[0] === 0x08)) {
             throw new Error('Pobrany plik nie wygląda na model ONNX (za mały lub zły format)');
         }
-        const tokens = await langFetchProgress(tokensPath);
+        let tokens = await langFetchProgress(tokensPath);
+        if (surowy) ({ onnx, tokens } = piperDlaSherpy(onnx, JSON.parse(new TextDecoder().decode(tokens))));
         if (!tokens || !tokens.length) throw new Error('Nie udało się pobrać tokens.txt');
         let json = null;
         if (jsonPath) {
@@ -2399,7 +2420,7 @@ function initLangStore() {
     fetch(chrome.runtime.getURL(LANG_STORE.catalogPath))
         .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
         .then((json) => {
-            LANG_STORE.catalog = MATCHA_STORE.filter((e) => !e.noInt8).concat(MATCHA_F32_STORE, SUPERTONIC_STORE, OWN_VITS_STORE, langNormalizeCatalog(json));   // [AGENT-EXP] 2026-12-13: + głosy z HF użytkownika   // [AGENT-EXP] 2026-10-24: + F32   // [AGENT-EXP] 2026-10-24: głosy 🌐 na górze
+            LANG_STORE.catalog = MATCHA_STORE.filter((e) => !e.noInt8).concat(MATCHA_F32_STORE, SUPERTONIC_STORE, KOKORO_STORE, OWN_VITS_STORE, langNormalizeCatalog(json));   // [AGENT-EXP] 2026-12-13: + głosy z HF użytkownika   // [AGENT-EXP] 2026-10-24: + F32   // [AGENT-EXP] 2026-10-24: głosy 🌐 na górze
             Promise.all([loadVoiceState(), matchaRefreshState().catch(() => {}), supertonicRefreshState().catch(() => {})]).then(([{ list }]) => {
                 LANG_STORE.customList = list || [];
                 langRender();
@@ -2465,7 +2486,7 @@ function lowcaRender(state) {
     if (n) lines.push((auto || items.length ? '➕ ' : '✅ ') + 'Napisy na ekranie: ' + n + ' ' + plForm(n, 'miejsce', 'miejsca', 'miejsc') + ' zapisane w Kreatorze — lektor czyta z nich.');
     const found = !!(auto || items.length || n);
     if (!started && !found) {
-        lines.push('Wstrzykuje skrypt do karty dopiero po kliknięciu — bez ciągłego nasłuchu.');
+        lines.push('Szuka pliku z napisami na otwartej stronie i podaje go lektorowi. Najpierw włącz film.');
     } else if (!found && age < LOWCA_VERDICT_MS) {
         lines.push('🔍 ' + (st.fresh ? 'Szukam od startu strony…' : 'Szukam napisów…') + ' (kilka sekund)');
     } else if (!found) {
@@ -2552,7 +2573,7 @@ try {
     const dot = document.getElementById('ttsEngineDot');
     const txt = document.getElementById('ttsEngineText');
     if (!sel || !dot || !txt) return;
-    const WS = { matcha: 'ws://127.0.0.1:9000', xtts: 'ws://127.0.0.1:8000', audio8: 'ws://127.0.0.1:9300', f5: 'ws://127.0.0.1:9400', pocket: 'ws://127.0.0.1:9200', omnivoice: 'ws://127.0.0.1:9100', kokoro: 'ws://127.0.0.1:9500', phonon: 'ws://127.0.0.1:9600', server: 'ws://127.0.0.1:9000' };   // [AGENT-EXP] f5: lektor Marek; 2026-10-27: kokoro; [FIX 2026-11-02] server = adres z pola
+    const WS = { ...SERWERY, server: SERWERY.matcha };   // server = adres z pola
     // [FIX 2026-11-02] „Serwer lokalny — własny adres”: pole adresu (widoczne przy tym silniku) + kropka sprawdza wpisany adres
     const srvRow = document.getElementById('srvRow'), srvUrl = document.getElementById('serverUrlInput');
     const srvShow = () => { if (srvRow) srvRow.style.display = sel.value === 'server' ? '' : 'none'; };
@@ -2573,6 +2594,14 @@ try {
     let phononWeb = false;
     chrome.storage.local.get('phononVoice', (r) => { phononWeb = /^web:/.test(String((r && r.phononVoice) || '')); probe(true); });
     chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.phononVoice) { phononWeb = /^web:/.test(String(ch.phononVoice.newValue || '')); probe(); } });
+    // [AGENT-EXP] 2026-12-25 NeuTTS 🌐: jak Phonon 🌐
+    // [AGENT-EXP] 2026-12-26 Kokoro 🌐: jak Phonon 🌐
+    let kokoroWeb = false;
+    chrome.storage.local.get('kokoroVoice', (r) => { kokoroWeb = /^web:/.test(String((r && r.kokoroVoice) || '')); probe(true); });
+    chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.kokoroVoice) { kokoroWeb = /^web:/.test(String(ch.kokoroVoice.newValue || '')); probe(); } });
+    let neuttsWeb = true;
+    chrome.storage.local.get('neuttsVoice', (r) => { neuttsWeb = /^web:/.test(String((r && r.neuttsVoice) || 'web:')); probe(true); });
+    chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.neuttsVoice) { neuttsWeb = /^web:/.test(String(ch.neuttsVoice.newValue || 'web:')); probe(); } });
     function show(color, label) { dot.style.background = color; txt.textContent = label; }
     function probe(quiet) {   // quiet: odświeżenie w tle — bez migania „sprawdzam…”
         const eng = sel.value;
@@ -2581,6 +2610,8 @@ try {
         if (eng === 'browser') { show('#34d399', 'bez serwera'); return; }   // [AGENT-EXP] 🗣
         if (eng === 'matcha' && matchaWeb) { show('#34d399', 'w przeglądarce — bez serwera'); return; }   // [AGENT-EXP] 2026-10-24
         if (eng === 'phonon' && phononWeb) { show('#34d399', 'w przeglądarce — bez serwera'); return; }   // [AGENT-EXP] 2026-12-18 Phonon 🌐
+        if (eng === 'kokoro' && kokoroWeb) { show('#34d399', 'w przeglądarce — bez serwera'); return; }   // [AGENT-EXP] 2026-12-26
+        if (eng === 'neutts' && neuttsWeb) { show('#34d399', 'w przeglądarce — bez serwera'); return; }   // [AGENT-EXP] 2026-12-25 NeuTTS 🌐
         if (!WS[eng]) { show('#34d399', 'wbudowany'); return; }
         if (!quiet) show('#fcd34d', 'sprawdzam…');
         let ws = null, done = false;
@@ -2601,15 +2632,25 @@ try {
     }
     chrome.storage.local.get('ttsEngine', (r) => {
         const v = r && r.ttsEngine;
-        sel.value = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'server', 'supertonic', 'browser'].indexOf(v) >= 0 ? v : 'matcha';   // [AGENT-EXP] 2026-10-24
+        sel.value = ['sherpa', 'matcha', 'xtts', 'audio8', 'f5', 'pocket', 'omnivoice', 'kokoro', 'phonon', 'neutts', 'server', 'supertonic', 'browser'].indexOf(v) >= 0 ? v : 'matcha';   // [AGENT-EXP] 2026-10-24
         srvShow();
         probe();
+        phononBezSerwera();
     });
-    sel.addEventListener('change', () => { chrome.storage.local.set({ ttsEngine: sel.value }); srvShow(); probe(); });
+    sel.addEventListener('change', () => {
+        chrome.storage.local.set({ ttsEngine: sel.value }); srvShow(); probe(); phononBezSerwera();
+    });
+    // [AGENT-EXP] 2026-12-27: Phonon bez zapisanego głosu = głos w przeglądarce (dawniej lektor szukał serwera :9600 i milczał)
+    async function phononBezSerwera() {
+        if (sel.value === 'phonon' && !(await chrome.storage.local.get('phononVoice')).phononVoice) {
+            const l = baza(MLi18n.tgt());
+            chrome.storage.local.set({ phononVoice: l !== 'pl' && l in JEZYKI ? 'web:' + l + '/default' : 'web:default' });
+        }
+    }
     chrome.storage.onChanged.addListener((ch, area) => {
         if (area === 'local' && ch.ttsEngine && ch.ttsEngine.newValue && ch.ttsEngine.newValue !== sel.value) { sel.value = ch.ttsEngine.newValue; srvShow(); probe(); }
     });
-    setInterval(() => { if (WS[sel.value] && !(sel.value === 'matcha' && matchaWeb) && !(sel.value === 'phonon' && phononWeb)) probe(true); }, 4000);   // [AGENT-EXP] 2026-12-18 + Phonon 🌐   // [AGENT-EXP] 2026-10-24
+    setInterval(() => { if (WS[sel.value] && !(sel.value === 'matcha' && matchaWeb) && !(sel.value === 'phonon' && phononWeb) && !(sel.value === 'neutts' && neuttsWeb) && !(sel.value === 'kokoro' && kokoroWeb)) probe(true); }, 4000);   // [AGENT-EXP] 2026-12-18 + Phonon 🌐   // [AGENT-EXP] 2026-10-24
 })();
 
 // [AGENT-EXP] 2026-10-17: Głos dla wybranego silnika — przeniesione ze strony Ustawienia (sekcja „🎙 Silnik lektora”
@@ -2683,31 +2724,149 @@ try {
     });
     const tts2Names = new Map(TTS2);
     const tts2Item = (f) => [f, tts2Names.get(f) || f.replace(/\.(wav|mp3)$/i, '')];
+    // [AGENT-EXP] 2026-12-25 NeuTTS 🌐: głosy w rozszerzeniu (neutts_web/glosy/glosy.json) + te z serwera, jeśli działa
+    const neuttsWebGlosy = () => fetch(chrome.runtime.getURL('neutts_web/glosy/glosy.json')).then((r) => r.json())
+        .then((l) => l.map((g) => ['web:' + g.id, '🌐 ' + g.id + ' — w przeglądarce']));
     const SRV_VOICES = {
         pocket: () => srvHttp('http://127.0.0.1:9201/voices').then((vs) => { const k = new Map(POCKET); return vs.map(([id, n]) => [id, k.get(id) || n]); }),
+        neutts: () => Promise.all([neuttsWebGlosy(), srvHttp('http://127.0.0.1:9701/voices').catch(() => [])]).then(([w, s]) => w.concat(s)),   // [AGENT-EXP] 2026-12-25 NeuTTS
         audio8: () => srvHttp('http://127.0.0.1:9301/voices'),
         xtts: () => srvWsGlosy('ws://127.0.0.1:8000').then((vs) => vs.map(tts2Item)),
         f5: () => srvWsGlosy('ws://127.0.0.1:9400').then((vs) => vs.map((n) => tts2Item(n + '.wav')))   // F5 podaje nazwy bez .wav; klucz tts2Voice wspólny z XTTS
     };
     const CFG = {
-        matcha: { k: 'matchaVoice', def: 'web:male_voxcpm_4:elegancki', label: 'Głos Matcha-TTS-PL', list: MATCHA },
+        matcha: { k: 'matchaVoice', def: 'web:male_voxcpm_4:elegancki', label: 'Głos Matcha-TTS', list: MATCHA },
         sherpa: { k: 'customVoice', def: '', label: 'Głos Sherpa/Piper (lista „Własny głos”)', sherpa: true, list: [] },   // [AGENT-EXP] 2026-11-29
         xtts: { k: 'tts2Voice', def: '', label: 'Próbka głosu (folder tts2\\probki glosu)', list: TTS2 },
         f5: { k: 'tts2Voice', def: '', label: 'Próbka głosu (lektormarekf5tts\\probki)', list: TTS2 },
         pocket: { k: 'pocketVoice', def: 'ref', label: 'Głos Pocket-TTS-PL', list: POCKET },
         omnivoice: { k: 'omnivoiceVoice', def: 'male, young adult, moderate pitch', label: 'Głos OmniVoice', list: OMNI },
-        kokoro: { k: 'kokoroVoice', def: 'pm_mateusz', label: 'Głos Kokoro', list: KOKORO },   // [AGENT-EXP] 2026-10-27
-        phonon: { k: 'phononVoice', def: 'default', label: 'Głos Phonon PL', list: PHONON },   // [AGENT-EXP] 2026-12-18 Phonon
+        kokoro: { k: 'kokoroVoice', def: 'pm_mateusz', label: 'Głos Kokoro, Kitten, MeloTTS, Africa', list: KOKORO },   // [AGENT-EXP] 2026-10-27
+        phonon: { k: 'phononVoice', def: 'default', label: 'Głos Phonon', list: PHONON },   // [AGENT-EXP] 2026-12-18 Phonon
+        neutts: { k: 'neuttsVoice', def: 'web:moj_glos', label: 'Głos NeuTTS PL', list: [['web:moj_glos', '🌐 moj_glos — w przeglądarce']] },   // [AGENT-EXP] 2026-12-25 NeuTTS: reszta głosów z serwera (SRV_VOICES)
         audio8: { k: 'audio8Voice', def: 'default', label: 'Głos Audio8 (ID katalogu w voices\\)', text: true },
         server: { k: 'serverVoice', def: '', label: 'Głos na serwerze (ID; puste = domyślny serwera)', text: true, allowEmpty: true },   // [FIX 2026-11-02]
         // [VOX] 2026-10-20: Supertonic 3 — 4 głosy wbudowane w model (VoxNemesis)
-        supertonic: { k: 'supertonicVoice', def: 'Supertonic M1', label: 'Głos Supertonic', list: [['Supertonic M1', 'Męski 1'], ['Supertonic M2', 'Męski 2'], ['Supertonic F1', 'Żeński 1'], ['Supertonic F2', 'Żeński 2']] },
+        supertonic: { k: 'supertonicVoice', def: 'Supertonic M1', label: 'Głos Supertonic', list: ['M', 'F'].flatMap((p) => [1, 2, 3, 4, 5].map((n) => ['Supertonic ' + p + n, (p === 'M' ? 'Męski ' : 'Żeński ') + n])) },   // [AGENT-EXP] 2026-12-26: + głosy 3–5
         // [AGENT-EXP] 2026-10-21: 🗣 głosy przeglądarki — lista z dokumentu lektora (BROWSER_TTS_VOICES), '' = automatycznie
         browser: { k: 'browserVoice', def: '', label: 'Głos przeglądarki', dyn: true, list: null }
     };
+    // [AGENT-EXP] 2026-12-26: język Phonona i model pobierany z internetu: stan, ⬇, 🗑 (Phonon w przeglądarce, NeuTTS). Bez klikania lektor pobierze go sam przy pierwszym czytaniu.
+    const jezRow = document.getElementById('phononJezykRow'), jezSel = document.getElementById('phononJezyk');
+    const mRow = document.getElementById('modelRow'), mStan = document.getElementById('modelStan'), mPob = document.getElementById('modelPobierz'),
+        mUsun = document.getElementById('modelUsun'), mStrona = document.getElementById('modelStrona');
+    const phononWPaczce = fetch(chrome.runtime.getURL('phonon_web/models/pl/model.q8.gguf'), { method: 'HEAD' }).then((r) => r.ok, () => false);
+    const mTrwa = new Map();   // adres modelu → 'Pobieram…' (póki popup otwarty)
+    let mNo = 0, mCur = null;
+    // [AGENT-EXP] 2026-12-26: jak zdobyć model za kontem Hugging Face
+    const KROKI_KONTO = ['Ten model wymaga darmowego konta Hugging Face. Zrób to w tej przeglądarce:',
+        '1. Otwórz stronę modelu (przycisk niżej).',
+        '2. Zaloguj się. Nie masz konta? Załóż darmowe na stronie huggingface.co/join',
+        '3. Na stronie modelu zaakceptuj warunki autorów. Trzeba to zrobić osobno dla każdego języka.',
+        '4. Wróć tutaj i pobierz model (przycisk ⬇).'];
+    // Czego brakuje wybranemu głosowi: { lista, konto, jest, wpis + pobierz (Matcha, Supertonic, katalog) } albo null
+    async function stanModelu(silnik) {
+        const r = await chrome.storage.local.get(['phononVoice', 'neuttsVoice', 'kokoroVoice', 'customVoice', 'customVoiceList', 'matchaVoice', 'matchaWebTryb']);
+        const glos = silnik === 'phonon' ? String(r.phononVoice || '') : silnik === 'neutts' ? String(r.neuttsVoice || 'web:') : silnik === 'kokoro' ? String(r.kokoroVoice || '') : '';
+        const jez = jezykGlosu(glos);
+        let m = null;
+        if (/^web:/.test(glos)) {
+            if (silnik === 'neutts') m = { lista: NEUTTS_PLIKI, konto: false };
+            else if (silnik === 'kokoro') m = plikiKokoro(glos) && { lista: plikiKokoro(glos), konto: false };   // [AGENT-EXP] 2026-12-26
+            else if (jez !== 'pl' || !(await phononWPaczce)) m = { lista: pliki(jez), konto: JEZYKI[jez].konto, strona: strona(jez) };
+        }
+        if (silnik === 'sherpa' && !(r.customVoice && r.customVoice.enabled)) {   // [AGENT-EXP] 2026-12-26: język tylko z katalogu (np. khmerski) — jeden przycisk zamiast szukania w „Językach świata”
+            const wpis = (LANG_STORE.catalog || []).find((e) => ['piper', 'coqui', 'mms'].includes(e.type) && wJezykuLektora(e));
+            const wlasne = (r.customVoiceList || []).some((x) => !x.lang || tenSam(x.lang, MLi18n.tgt()));   // ma swój głos — niech go wybierze, zamiast ściągać nowy
+            if (wpis) m = { wpis, pobierz: () => langDownload(wpis), nieSam: wlasne, lista: [[wpis.url, (wpis.sizeMb || 114) * 1e6]], konto: false };
+        }
+        const mv = silnik === 'matcha' && String(r.matchaVoice || 'web:male_voxcpm_4:elegancki').match(/^web:([^:]+)/);   // [AGENT-EXP] 2026-12-26: Matcha i Supertonic też od razu po wyborze
+        if (mv && !(await voiceGet('matcha/' + mv[1] + '/_ok')) && !(await voiceGet('matcha/' + mv[1] + '/_ok32'))) {
+            const e = MATCHA_STORE.find((x) => x.mv === mv[1]);
+            const wpis = e && (e.noInt8 || (!e.full && r.matchaWebTryb === 'cpu_fp32')) ? MATCHA_F32_STORE.find((x) => x.mv === mv[1]) : e;
+            if (wpis) m = { wpis, pobierz: () => matchaDownload(wpis, true), lista: [[wpis.id, wpis.sizeMb * 1e6]], konto: false };
+        }
+        if (silnik === 'supertonic') {
+            await supertonicRefreshState();
+            const wpis = SUPERTONIC_STORE[0];
+            if (LANG_STORE.supertonic !== 'ok') m = { wpis, pobierz: () => supertonicDownload(wpis), lista: [[wpis.id, wpis.sizeMb * 1e6]], konto: false };
+        }
+        if (m) m.jest = !m.wpis && await saWszystkie(m.lista);
+        return { m, jez };
+    }
+    async function modelRender(blad) {
+        const my = ++mNo, silnik = eng.value;
+        const { m, jez } = await stanModelu(silnik);
+        if (my !== mNo) return;
+        let stan = '';
+        const jest = !!m && m.jest;
+        mCur = m;
+        jezRow.style.display = silnik === 'phonon' ? '' : 'none';
+        if (silnik === 'phonon') {
+            const nazwy = LANG_PL;
+            if (tenSam(jez, MLi18n.tgt())) jezRow.style.display = 'none';   // [AGENT-EXP] 2026-12-26: język wybiera „Język lektora”; tu tylko, gdy głos jest w innym
+            jezSel.replaceChildren(...Object.keys(JEZYKI).filter((j) => j === jez || tenSam(j, MLi18n.tgt())).map((j) => new Option(nazwy.of(j) + (j !== 'pl' && JEZYKI[j].konto ? ' 🔑' : ''), j)));
+            jezSel.value = jez;
+        }
+        mRow.style.display = m ? '' : 'none';
+        if (!m) return;
+        const trwa = m.wpis ? LANG_STORE.busy[m.wpis.id] && 'Pobieram głos. Nie zamykaj tego okna.' : mTrwa.get(m.lista.at(-1)[0]), mb = Math.round(m.lista.reduce((s, x) => s + x[1], 0) / 1e6);
+        if (trwa) stan = trwa;
+        else if (jest) stan = '✓ Model pobrany — działa bez internetu.';
+        else stan = (blad ? '⛔ Nie udało się pobrać: ' + blad + '\n' : '')
+            + (m.konto ? KROKI_KONTO.map((k) => MLi18n.t(k)).join('\n')   // osobno: słownik menu zna pojedyncze kroki
+                : m.wpis ? 'W tym języku jest głos do pobrania. Kliknij „Pobierz”, a włączy się sam.' : 'Model nie jest jeszcze pobrany. Pobierz go teraz albo lektor zrobi to sam przy pierwszym czytaniu.') + '\nRozmiar: ' + mb + ' MB';
+        mStan.style.whiteSpace = 'pre-line';
+        mStan.textContent = stan;
+        mPob.style.display = jest || trwa ? 'none' : '';
+        mUsun.style.display = jest && !trwa && !m.lista.some((x) => x[0].startsWith(WLASNE)) ? '' : 'none';   // własny głos kasuje się na liście głosów z folderu
+        mStrona.style.display = m.konto && !jest ? '' : 'none';
+        if (m.strona) mStrona.href = m.strona;
+    }
+    jezSel.addEventListener('change', () => chrome.storage.local.set({ phononVoice: jezSel.value === 'pl' ? 'web:default' : 'web:' + jezSel.value + '/default' }));
+    window.mlPostep = (t) => { if (mCur && mCur.wpis && LANG_STORE.busy[mCur.wpis.id]) mStan.textContent = t; };
+    // [AGENT-EXP] 2026-12-26: wybrany głos, którego nie ma, pobiera się od razu — jak ⬇ w „Językach świata”. Model za kontem Hugging Face czeka na użytkownika.
+    async function autoPobierz() {
+        const { m } = await stanModelu(eng.value);
+        if (m && !m.jest && !m.konto && !m.nieSam) pobierzModel(m);
+    }
+    // Głos serwera Kokoro przy wyłączonym serwerze → ten sam głos 🌐
+    const kokoroNaWeb = async () => {
+        const v = String((await chrome.storage.local.get('kokoroVoice')).kokoroVoice || 'pm_mateusz'), web = /^web:/.test(v) ? '' : kokoroBezSerwera(v);
+        if (eng.value !== 'kokoro' || !web) return;
+        const dziala = await new Promise((ok) => { const ws = new WebSocket('ws://127.0.0.1:9500'), t = setTimeout(() => { ws.close(); ok(false); }, 1500); ws.onopen = () => { clearTimeout(t); ws.close(); ok(true); }; ws.onerror = () => { clearTimeout(t); ok(false); }; });
+        if (!dziala) await chrome.storage.local.set({ kokoroVoice: web });
+    };
+    window.mlAutoPobierz = () => kokoroNaWeb().then(autoPobierz);
+    mPob.addEventListener('click', () => pobierzModel(mCur));
+    async function pobierzModel(m) {
+        const id = m.lista.at(-1)[0];
+        if (m.wpis) { if (!LANG_STORE.busy[m.wpis.id]) m.pobierz(); return; }
+        if (mTrwa.has(id)) return;
+        let blad = '', przekazane = false;
+        mTrwa.set(id, 'Pobieram…');
+        modelRender();
+        try {
+            await pobierzWszystkie(m.lista, { konto: m.konto, onProg: (n, razem) => {
+                if (!przekazane && !m.konto) { przekazane = true; chrome.runtime.sendMessage({ action: 'MODEL_POBIERZ', lista: m.lista }).catch(() => {}); }   // zamknięty popup: dokończy dokument lektora
+                const t = 'Pobieram: ' + Math.floor(n / 1e6) + ' / ' + Math.round(razem / 1e6) + ' MB. ' + (m.konto ? 'Nie zamykaj tego okna.' : 'Możesz zamknąć to okno.');
+                if (mTrwa.get(id) === t) return;
+                mTrwa.set(id, t);
+                if (mCur && mCur.lista.at(-1)[0] === id) mStan.textContent = t;
+            } });
+        } catch (e) { blad = (e && e.message) || String(e); }
+        mTrwa.delete(id);
+        modelRender(mCur && mCur.lista.at(-1)[0] === id ? blad : '');
+    }
+    mUsun.addEventListener('click', async () => {
+        await usunWszystkie(mCur.lista);
+        try { chrome.runtime.sendMessage({ action: 'TTS_RESTART_OFFSCREEN' }); } catch (e) {}   // działający lektor trzyma model w pamięci RAM
+        modelRender();
+    });
     let cur = null, renderNo = 0;
     window.mlVoiceRender = () => render();   // [AGENT-EXP] 2026-11-29: odświeżenie po pobraniu/skasowaniu Matchy (langRender)
     function render() {
+        modelRender();
         cur = CFG[eng.value] || null;
         if (!cur) { row.style.display = 'none'; return; }
         row.style.display = '';
@@ -2752,7 +2911,7 @@ try {
             });
         }
         const my = ++renderNo;
-        chrome.storage.local.get([c.k, 'matchaImported', 'customVoiceList'], async (r) => {
+        chrome.storage.local.get([c.k, 'matchaImported', 'customVoiceList', 'neuttsImported', 'wlasneGlosy'], async (r) => {
             if (cur !== c) return;
             let v = r && typeof r[c.k] === 'string' ? r[c.k] : c.def;
             if (c.text) { txt.value = v || c.def; return; }
@@ -2760,10 +2919,23 @@ try {
             if (c.sherpa) {   // [AGENT-EXP] 2026-11-29: te same głosy co lista „Własny głos”; wybór = ▶ tam
                 const cv = r && r.customVoice;
                 v = cv && cv.enabled ? cv.id : '';
-                items = [['', '— żaden (wybierz albo wczytaj głos) —']].concat(((r && r.customVoiceList) || []).map((x) => [x.id, (x.name || x.id) + ' (' + fmtBytes(x.sizeOnnx) + ')']));
+                items = [['', '— żaden (wybierz albo wczytaj głos) —']].concat(((r && r.customVoiceList) || []).filter((x) => MLi18n.tgt() === 'pl' || !x.lang || x.id === v || tenSam(x.lang, MLi18n.tgt())).map((x) => [x.id, (x.name || x.id) + ' (' + fmtBytes(x.sizeOnnx) + ')']));
+            }
+            if (c === CFG.phonon && jezykGlosu(v) !== 'pl') {   // [AGENT-EXP] 2026-12-26: inny język = głosy z Hugging Face (gradium/phonon-voices)
+                const j = jezykGlosu(v);
+                items = [['web:' + j + '/default', '🌐 Domyślny (z modelu)']].concat(GLOSY[j].map(([id, imie, p]) => ['web:' + j + '/' + id, '🌐 ' + imie + (p === 'k' ? ' (kobieta)' : p === 'm' ? ' (mężczyzna)' : ' (postać)')]));
+            }
+            const jl = baza(MLi18n.tgt());   // [AGENT-EXP] 2026-12-26: głosy w języku lektora
+            if (c === CFG.kokoro) items = glosyJezyka(jl).concat((jl === 'pl' ? items : jl === 'en' ? items.filter((x) => /angielski/.test(x[1])) : []).map(([id, n]) => [id, n + ' · :9500']));
+            const moje = ((r && r.wlasneGlosy) || []).filter((g) => CFG[g.silnik] === c && (c === CFG.supertonic || tenSam(g.lang, jl)));   // [AGENT-EXP] 2026-12-26
+            if (moje.length) items = moje.map((g) => [g.set[c.k], '➕ ' + g.nazwa + ' — własny, w przeglądarce']).concat(items);
+            if (c === CFG.matcha && jl !== 'pl') items = listaJezyka(jl);
+            if (c === CFG.neutts) {   // [AGENT-EXP] 2026-12-26: + głosy dodane z plików .glos
+                const dodane = ((r && r.neuttsImported) || []).map((x) => ['web:' + x.id, '➕ ' + x.nazwa + ' — dodany, w przeglądarce']);
+                items = dodane.concat(items);
             }
             if (c === CFG.matcha) {   // [AGENT-EXP] 2026-11-25: + głosy Matcha wczytane z folderu (spoza listy)
-                const extra = ((r && r.matchaImported) || []).map((x) => x && x.mv).filter((mv) => mv && !items.some(([val]) => val === 'web:' + mv));
+                const extra = (jl === 'pl' && r && r.matchaImported || []).map((x) => x && x.mv).filter((mv) => mv && !items.some(([val]) => val === 'web:' + mv));
                 if (extra.length) items = items.slice(0, 1).concat(extra.map((mv) => ['web:' + mv, '🌐 ' + mv + ' — z folderu, w przeglądarce']), items.slice(1));
                 // [AGENT-EXP] 2026-11-29: pobrane (Języki świata / z folderu) z ✓ na górze
                 const got = {};
@@ -2778,7 +2950,7 @@ try {
             sel.innerHTML = '';
             items.forEach(([val, t]) => { const o = document.createElement('option'); o.value = val; o.textContent = t; sel.appendChild(o); });
             if (!items.some(([val]) => val === v)) {   // głos spoza listy (np. dopisany ręcznie) — pokaż, nie gub
-                const o = document.createElement('option'); o.value = v; o.textContent = v || '(pusty)'; sel.appendChild(o);
+                const o = document.createElement('option'); o.value = v; o.textContent = (c === CFG.kokoro && glosKokoro(v) ? '🌐 ' + glosKokoro(v).nazwa : v) || '(pusty)'; sel.appendChild(o);
             }
             sel.value = v;
         });
@@ -2789,15 +2961,106 @@ try {
             loadVoiceState().then(({ list }) => { const x = list.find((y) => y.id === sel.value); if (x) activateVoice(x); });
             return;
         }
-        if (cur && !cur.text) chrome.storage.local.set({ [cur.k]: sel.value });
+        if (cur && !cur.text) chrome.storage.local.set({ [cur.k]: sel.value }, window.mlAutoPobierz);
     });
     txt.addEventListener('change', () => { if (cur && cur.text) chrome.storage.local.set({ [cur.k]: cur.allowEmpty ? txt.value.trim() : (txt.value.trim() || cur.def) }); });   // [FIX 2026-11-02] allowEmpty
-    eng.addEventListener('change', render);
+    eng.addEventListener('change', () => { render(); window.mlAutoPobierz(); });
     chrome.storage.onChanged.addListener((ch, area) => {
-        if (area === 'local' && (ch.ttsEngine || ch.matchaImported || ch.customVoiceList || (cur && ch[cur.k]))) setTimeout(render, 0);   // [AGENT-EXP] 2026-11-25: + matchaImported; 2026-11-29: + customVoiceList
+        if (area === 'local' && (ch.ttsEngine || ch.matchaImported || ch.customVoiceList || ch.neuttsImported || ch.wlasneGlosy || (cur && ch[cur.k]))) setTimeout(render, 0);   // [AGENT-EXP] 2026-11-25: + matchaImported; 2026-11-29: + customVoiceList
     });
-    chrome.storage.local.get('ttsEngine', () => setTimeout(render, 0));   // po ustawieniu eng.value przez blok wyżej
+    chrome.storage.local.get('ttsEngine', () => setTimeout(() => { render(); kokoroNaWeb(); }, 0));   // po ustawieniu eng.value przez blok wyżej
 })();
+
+// [AGENT-EXP] 2026-12-26: własne głosy NeuTTS 🌐: dodawanie z folderu (importOneVoice), lista z ▶ i 🗑 (neuttsRows). Plik .glos (JSON: typ, nazwa, tekst, mtv w base64) robi
+// program „Lektor NeuTTS”. Dane: IndexedDB 'neutts/<id>' (czyta je neutts_web/worker.js), lista: storage neuttsImported [{ id, nazwa }].
+// id ma znacznik czasu: poprawiony głos o tej samej nazwie nie gra ze starych nagrań zapisanych na dysku.
+async function neuttsDodajGlos(plik) {
+    let g, mtv;
+    try {
+        if (plik.size > 20 * 1024 * 1024) throw 0;
+        g = JSON.parse(await plik.text());
+        mtv = Uint8Array.from(atob(g.mtv), (z) => z.charCodeAt(0));
+    } catch (e) { g = null; }
+    if (!g || g.typ !== 'neutts-glos' || typeof g.nazwa !== 'string' || !g.nazwa.trim() || typeof g.tekst !== 'string' || !g.tekst.trim()
+        || String.fromCharCode(...mtv.slice(0, 4)) !== 'MTV1') throw new Error('to nie jest plik głosu .glos z programu Lektor NeuTTS');
+    const nazwa = g.nazwa.trim().slice(0, 80), id = nazwa + '#' + Date.now().toString(36);
+    await voicePut('neutts/' + id, { tekst: g.tekst, mtv });
+    const lista = (await chrome.storage.local.get('neuttsImported')).neuttsImported || [];
+    const stare = lista.filter((x) => x.nazwa === nazwa);
+    await chrome.storage.local.set({ neuttsImported: lista.filter((x) => x.nazwa !== nazwa).concat({ id, nazwa }), neuttsVoice: 'web:' + id, ttsEngine: 'neutts' });
+    for (const x of stare) await voiceDel('neutts/' + x.id);
+    return nazwa;
+}
+const WLASNE_SILNIK = { kokoro: 'Kokoro', phonon: 'Phonon', supertonic: 'Supertonic' };
+// Wiersz listy głosów z folderu: ▶ włącz, 🗑 usuń
+function wierszGlosu(nazwa, silnik, isAct, wlacz, usun) {
+    const row = document.createElement('div'), label = document.createElement('span');
+    row.className = 'list-row';
+    label.className = 'name' + (isAct ? ' active' : '');
+    label.textContent = (isAct ? '● ' : '○ ') + '🌐 ' + nazwa + ' (' + silnik + ')';
+    row.appendChild(label);
+    const guzik = (znak, tytul, klasa, f) => { const b = document.createElement('button'); b.textContent = znak; b.title = tytul; b.className = klasa; b.addEventListener('click', f); row.appendChild(b); };
+    if (!isAct) guzik('▶', 'Aktywuj ten głos', 'mini ok', wlacz);
+    guzik('🗑', 'Usuń ten głos z pamięci', 'mini danger', usun);
+    return row;
+}
+// [AGENT-EXP] 2026-12-26: własne głosy Kokoro, Phonon i Supertonic (importWlasne)
+async function wlasneRows() {
+    const { wlasneGlosy: lista = [], ttsEngine } = await chrome.storage.local.get(['wlasneGlosy', 'ttsEngine']);
+    const teraz = await chrome.storage.local.get(['kokoroVoice', 'phononVoice', 'supertonicVoice']);
+    const DOMYSLNE = { kokoro: { kokoroVoice: 'web:pl/pm_mateusz' }, phonon: { phononVoice: 'web:default' }, supertonic: { supertonicVoice: 'Supertonic M1' } };
+    return lista.map((g) => {
+        const wybrany = Object.entries(g.set).every(([k, v]) => k === 'ttsEngine' || teraz[k] === v);
+        return wierszGlosu(g.nazwa, WLASNE_SILNIK[g.silnik], wybrany && ttsEngine === g.silnik,
+            () => chrome.storage.local.set(g.set, () => window.mlAutoPobierz && window.mlAutoPobierz()),
+            async () => {
+                const reszta = ((await chrome.storage.local.get('wlasneGlosy')).wlasneGlosy || []).filter((x) => x.id !== g.id);
+                await chrome.storage.local.set({ wlasneGlosy: reszta, ...(wybrany ? DOMYSLNE[g.silnik] : {}) });
+                for (const [pamiec, url] of g.pliki) if (!reszta.some((x) => x.pliki.some((p) => p[1] === url))) await (await caches.open(pamiec)).delete(url);   // wspólny model zostaje dla drugiego głosu
+                $('customVoiceStatus').textContent = '🗑 Usunięto „' + g.nazwa + '”.';
+            });
+    });
+}
+// Wiersze na liście „Własny głos” (jak matchaDownloadedRows): ▶ włącz, 🗑 usuń.
+async function neuttsRows() {
+    const { neuttsImported: lista = [], neuttsVoice, ttsEngine } = await chrome.storage.local.get(['neuttsImported', 'neuttsVoice', 'ttsEngine']);
+    return lista.map((g) => {
+        const isAct = ttsEngine === 'neutts' && neuttsVoice === 'web:' + g.id;
+        const row = document.createElement('div');
+        row.className = 'list-row';
+        const label = document.createElement('span');
+        label.className = 'name' + (isAct ? ' active' : '');
+        label.textContent = (isAct ? '● ' : '○ ') + '🌐 ' + g.nazwa + ' (NeuTTS)';
+        row.appendChild(label);
+        if (!isAct) {
+            const act = document.createElement('button');
+            act.textContent = '▶';
+            act.title = 'Aktywuj ten głos';
+            act.className = 'mini ok';
+            act.addEventListener('click', () => chrome.storage.local.set({ ttsEngine: 'neutts', neuttsVoice: 'web:' + g.id }, () => {
+                $('customVoiceStatus').textContent = '✓ Włączono „' + g.nazwa + '” (silnik mowy: NeuTTS).';
+            }));
+            row.appendChild(act);
+        }
+        const del = document.createElement('button');
+        del.textContent = '🗑';
+        del.title = 'Usuń ten głos z pamięci';
+        del.className = 'mini danger';
+        del.addEventListener('click', async () => {
+            const r = await chrome.storage.local.get(['neuttsImported', 'neuttsVoice']);
+            const zmiana = { neuttsImported: (r.neuttsImported || []).filter((x) => x.id !== g.id) };
+            if (r.neuttsVoice === 'web:' + g.id) zmiana.neuttsVoice = 'web:moj_glos';
+            await chrome.storage.local.set(zmiana);
+            await voiceDel('neutts/' + g.id);
+            $('customVoiceStatus').textContent = '🗑 Usunięto „' + g.nazwa + '”.';
+        });
+        row.appendChild(del);
+        return row;
+    });
+}
+chrome.storage.onChanged.addListener((ch, area) => {
+    if (area === 'local' && (ch.neuttsImported || ch.neuttsVoice || ch.ttsEngine || ch.wlasneGlosy || ch.kokoroVoice || ch.phononVoice || ch.supertonicVoice)) refreshCustomVoiceUi();
+});
 
 // [AGENT-EXP] 2026-10-17: checkbox „Buforuj przy zatrzymanym filmie” (preloadWhilePaused, domyślnie włączony).
 (function () {
@@ -3160,7 +3423,6 @@ async function bufImportZip(file) {
     const chk = $('kreatorOn'), chkRow = $('kreatorOnRow'), listBox = $('kreatorList'), moreBtn = $('kreatorMoreBtn');
     if (!pickBtn || !statusEl || !listBox) return;   // starszy HTML — modułu nie ma, nic nie robimy
 
-    const KREATOR_FILES = ['assets/i18n_en.js', 'assets/i18n.js', 'assets/domain_lists.js', 'assets/options_hooks.js'];
     const LAST_MS = 12 * 3600 * 1000;   // „ostatnio zapisano” pokazujemy przez pół dnia
     let host = '';        // domena strony z paska adresu (ta, którą widzi użytkownik)
     let tabId = null;
@@ -3280,12 +3542,9 @@ async function bufImportZip(file) {
     // ---- test selektora: podświetlenie trafień na karcie (jak „🧪 Testuj selektor” w Ustawieniach) ----
     function sendToTab(msg, done) {
         if (tabId == null) { done(null); return; }
-        chrome.tabs.sendMessage(tabId, msg, (r) => {
-            if (!chrome.runtime.lastError && r) { done(r); return; }
-            // strona bez narzędzi Kreatora — dokładamy je i pytamy jeszcze raz (jak strona Ustawień)
-            chrome.scripting.executeScript({ target: { tabId: tabId, allFrames: true }, files: KREATOR_FILES })
-                .then(() => chrome.tabs.sendMessage(tabId, msg, (r2) => { void chrome.runtime.lastError; done(r2 || null); }),
-                    () => done(null));
+        // [AGENT-EXP] 2026-12-27: narzędzia Kreatora także w ramkach odtwarzacza (tło), potem pytanie do karty
+        chrome.runtime.sendMessage({ action: 'KREATOR_TOOLS', tabId: tabId }, () => { void chrome.runtime.lastError;
+            chrome.tabs.sendMessage(tabId, msg, (r) => { void chrome.runtime.lastError; done(r || null); });
         });
     }
     function testSelector(sel) {
@@ -3293,8 +3552,8 @@ async function bufImportZip(file) {
         setStatus('⏳ Sprawdzam selektor…');
         sendToTab({ action: 'KREATOR_TEST', selector: sel }, (r) => {
             if (!r) { setStatus('Ta karta nie odpowiada — odśwież ją (F5) i spróbuj jeszcze raz.'); return; }
-            if (r.ok) setStatus('✓ Selektor łapie ' + r.count + ' element(ów) w głównej ramce — trafienia podświetlone na stronie.'
-                + (r.count ? '' : ' (napisy w ramce odtwarzacza sprawdzisz, gdy są widoczne na ekranie)'));
+            if (r.ok) setStatus('✓ Selektor łapie ' + r.count + ' element(ów) — trafienia podświetlone na stronie.'
+                + (r.count ? '' : ' Napis musi być teraz widoczny na filmie.'));
             else setStatus('⛔ Błędny selektor: ' + sel);
         });
     }
@@ -3347,6 +3606,17 @@ async function bufImportZip(file) {
         chrome.storage.local.get('enabled', (r) => { lektorOn = !r || r.enabled !== false; refresh(); });
         chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.enabled) { lektorOn = ch.enabled.newValue !== false; refresh(); } });
     } catch (e) {}
+    // [AGENT-EXP] 2026-12-27: plakietka „CPU” / „GPU” w nagłówku; silnik i pełny opis w dymku
+    const plak = $('statusSprzet');
+    async function odswiezSilnik() {
+        const s = await chrome.storage.local.get(KLUCZE_SILNIKA), e = s.ttsEngine || 'matcha';
+        const o = [...$('ttsEngineSelect').options].find((x) => x.value === e);
+        const w = await naCzymDziala(s);
+        plak.hidden = false;
+        plak.dataset.stan = w.stan;
+        plak.textContent = w.skrot;
+        plak.title = (o ? o.text.split(/ — | \(|:/)[0].replace(/🌐|⭐/g, '').trim() : e) + ' · ' + w.opis;
+    }
     function render(st) {
         const en = lektorOn;
         const L = st && st.lektor, C = st && st.cenzor;
@@ -3380,6 +3650,7 @@ async function bufImportZip(file) {
         if (pill) pill.textContent = (lOk ? '🟢 lektor' : '⚪ lektor') + ' · ' + (cOk ? '🟢 cenzor' : '⚪ cenzor');
     }
     function refresh() {
+        odswiezSilnik().catch(() => {});
         try {
             chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
                 const tab = tabs && tabs[0];
@@ -3407,4 +3678,49 @@ async function bufImportZip(file) {
     refresh();
     setInterval(refresh, 2000);
     try { chrome.tabs.onActivated.addListener(refresh); } catch (e) {}
+})();
+
+// [AGENT-EXP] 2026-12-26: 🌍 „Język lektora” — jeden wybór: tłumaczenie, silnik i głos, cenzor, menu (robi to background: src/lang/ustaw.js)
+(async function () {
+    const sel = document.getElementById('lektorLangSelect'), info = document.getElementById('lektorLangInfo');
+    const eng = document.getElementById('ttsEngineSelect');
+    if (!sel) return;
+    await MLi18n.ready;
+    const lang = MLi18n.tgt();
+    sel.replaceChildren(...listaJezykow().map(([kod, nazwa]) => new Option(nazwa, kod)));
+    sel.value = JEZYKI_LEKTORA.includes(lang) ? lang : 'pl';
+    // tylko silniki, które mówią w tym języku
+    const { ttsEngine, customVoice } = await chrome.storage.local.get(['ttsEngine', 'customVoice']);
+    [...eng.options].forEach((o) => { if (o.value !== ttsEngine && !silnikUmie(o.value, lang)) o.remove(); });
+    eng.querySelectorAll('optgroup').forEach((g) => { if (!g.children.length) g.remove(); });
+    // [AGENT-EXP] 2026-12-27: Phonon zalecany tam, gdzie rusza od razu: polski z paczki i języki bez konta Hugging Face
+    const m = JEZYKI[baza(lang)], opP = [...eng.options].find((o) => o.value === 'phonon');
+    if (m && opP && (!m.konto || (lang === 'pl' && await fetch(chrome.runtime.getURL('phonon_web/models/pl/model.q8.gguf'), { method: 'HEAD' }).then((r) => r.ok, () => false)))) {
+        opP.textContent = '⭐ Phonon — zalecany: szybki, brzmi jak człowiek';
+        const pokaz = async () => { const r = await chrome.storage.local.get(['ttsEngine', 'polecUkryte']); $('polecPhonon').hidden = r.ttsEngine === 'phonon' || !!r.polecUkryte; };
+        $('polecUkryj').addEventListener('click', () => chrome.storage.local.set({ polecUkryte: true }));
+        eng.value = eng.value;   // odśwież napis na przycisku listy
+        $('polecWlacz').addEventListener('click', () => { eng.value = 'phonon'; eng.dispatchEvent(new Event('change', { bubbles: true })); });
+        chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && (ch.ttsEngine || ch.polecUkryte)) pokaz(); });
+        pokaz();
+    }
+    if (lang !== 'pl') {   // baza napisów i brak głosu
+        const db = document.getElementById('dbLang'), l = baza(lang);
+        if (l === 'en') db.replaceChildren(new Option('Angielskie', 'en'));
+        else db.replaceChildren(new Option('W języku lektora, potem angielskie', l + ',en'), new Option('Tylko w języku lektora', l), new Option('Tylko angielskie (tłumaczę)', 'en'));
+        if (ttsEngine === 'sherpa' && !(customVoice && customVoice.enabled)) {
+            info.hidden = false;
+            info.textContent = '⚠ Ten język nie ma jeszcze głosu. Pobierz jeden z listy: zakładka „Głosy” → „Języki świata”.';
+        }
+    }
+    sel.addEventListener('change', async () => {
+        sel.disabled = true;
+        info.hidden = false;
+        info.textContent = '⏳ Ustawiam głos, cenzora i menu…';
+        const r = await chrome.runtime.sendMessage({ action: 'JEZYK_USTAW', lang: sel.value }).catch((e) => ({ ok: false, error: String(e) }));
+        if (r && r.ok) { location.reload(); return; }
+        info.textContent = '⛔ Nie udało się zmienić języka: ' + ((r && r.error) || 'brak odpowiedzi');
+        sel.disabled = false;
+        sel.value = lang;
+    });
 })();

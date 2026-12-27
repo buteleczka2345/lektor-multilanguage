@@ -62,6 +62,11 @@
     try {
       var d = ev && ev.detail;
       if (!d) return;
+      // [AGENT-EXP] 2026-12-27: plik bez podanego języka — rozpoznaje Chrome, żeby Łowca wybrał napisy w języku lektora
+      if (d.probka) chrome.i18n.detectLanguage(String(d.probka), function (r) {
+        if (chrome.runtime.lastError || !r || !r.isReliable || !r.languages[0]) return;
+        window.postMessage({ __lowca: 'cmd', cmd: 'lang', id: d.id, lang: r.languages[0].language }, '*');
+      });
       var key = d.id || d.url || (d.label + '|' + d.lang);
       if (!key || seenItem[key]) return;
       seenItem[key] = 1;
@@ -188,7 +193,7 @@
       if (ch.duckLevel) ocrDuck = Number(ch.duckLevel.newValue) || 0;
     });
   } catch (e) {}
-  function ocrLooksPolish(t) { return /[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test(t) || /\b(nie|jest|się|to|że|jak|co|ale|tak|czy|już|mam|jestem|tylko)\b/i.test(t); }
+  function ocrLooksPolish(t) { return (!self.MLi18n || self.MLi18n.tgt() === 'pl') && (/[ąćęłńóśźżĄĆĘŁŃÓŚŹŻ]/.test(t) || /\b(nie|jest|się|to|że|jak|co|ale|tak|czy|już|mam|jestem|tylko)\b/i.test(t)); }   // [AGENT-EXP] 2026-12-26: inny język lektora → zawsze tłumacz
   function ocrBigVideo() {
     var vs = document.querySelectorAll('video'), best = null, ba = 0;
     for (var i = 0; i < vs.length; i++) { var r = vs[i].getBoundingClientRect(), a = r.width * r.height; if (a > ba) { ba = a; best = vs[i]; } }
@@ -232,7 +237,7 @@
       if (!text) return;
       var lang = String(d.__lowca_ocr_say.lang || '');
       var my = ++ocrSeq;
-      var needTr = lang !== 'pol' && !ocrLooksPolish(text);
+      var needTr = !(lang !== 'pol' ? ocrLooksPolish(text) : !self.MLi18n || self.MLi18n.tgt() === 'pl');
       var ready = needTr ? ocrTranslate(text) : Promise.resolve(text);
       ocrChain = ocrChain.then(function () { return ready; }).then(function (pl) {
         if (!pl || !ocrLektorOn) return;
@@ -240,7 +245,9 @@
         if (pl === ocrLastSaid) return;
         ocrLastSaid = pl;
         ocrDuckFor(pl.length);
-        try { chrome.runtime.sendMessage({ action: 'TTS_PLAY', id: 'ocr_' + Date.now() + '_' + my, text: pl.slice(0, 600), durationMs: 0 }, function () { void chrome.runtime.lastError; }); } catch (e) {}
+        var LS = window.__LektorSched, say = { action: 'TTS_PLAY', id: 'ocr_' + Date.now() + '_' + my, text: pl.slice(0, 600), durationMs: 0 };
+        if (LS) { LS.pauseFor(ocrBigVideo()); LS.send(say); return; }   // [AGENT-EXP] 2026-12-27; bez harmonogramu (Łowca bez lektora) — po staremu
+        try { chrome.runtime.sendMessage(say, function () { void chrome.runtime.lastError; }); } catch (e) {}
       }).catch(function () {});
     } catch (e) {}
   });

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pl">
+<html lang="pl" data-kierunek>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,31 +10,94 @@
   :root { --bg:#141233; --card:#1d1a47; --line:#2f2b6b; --txt:#eef0ff; --muted:#9aa0c8; --acc:#818cf8; --acc2:#6366f1; --ok:#34d399; --err:#f87171; --warn:#fcd34d; }
   * { box-sizing:border-box; }
   body { margin:0; padding:24px; background:linear-gradient(135deg,#141233,#1e1b4b 60%,#26236b); background-attachment:fixed; color:var(--txt); font:15px/1.55 'Segoe UI', system-ui, Arial, sans-serif; min-height:100vh; }
-  .wrap { max-width:1100px; margin:0 auto; }
+  .wrap { max-width:1360px; margin:0 auto; }
   header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:20px; }
-  .ui-lang-row { margin-left:auto; display:flex; align-items:center; gap:6px; font-size:13px; }   /* [AGENT-EXP] 2026-10-21 */
+  .ui-lang-row { margin-inline-start:auto; display:flex; align-items:center; gap:6px; font-size:13px; }   /* [AGENT-EXP] 2026-10-21 */
   .ui-lang-row select { width:auto; min-width:110px; }
   header img { width:40px; height:40px; border-radius:8px; border:1px solid var(--line); }
   h1 { margin:0; font-size:22px; font-weight:500; }
   h1 b { color:var(--acc); font-weight:600; }
-  #status { margin-left:auto; padding:6px 14px; border-radius:6px; font-size:13px; background:rgba(0,0,0,.25); border:1px solid var(--line); color:var(--muted); }
+  #status { margin-inline-start:auto; padding:6px 14px; border-radius:6px; font-size:13px; background:rgba(0,0,0,.25); border:1px solid var(--line); color:var(--muted); }
+  /* [AGENT-EXP] 2026-12-27: komunikat po zmianie w rogu okna — widać go też na dole strony */
+  #status.ok, #status.err { position:fixed; bottom:16px; inset-inline-end:24px; z-index:10; background:#141233; box-shadow:0 4px 16px rgba(0,0,0,.5); }
   #status.ok { color:var(--ok); border-color:#1f6b52; }
   #status.err { color:var(--err); border-color:#6b2b2b; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:16px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:16px; align-items:start; }
   section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; min-width:0; }
   section.wide { grid-column:1 / -1; }
   section h2 { margin:0 0 4px; font-size:16px; font-weight:600; }
   section .sub { color:var(--muted); font-size:12px; margin:0 0 12px; }
+  /* [AGENT-EXP] 2026-12-27: spis sekcji z wyszukiwarką, „więcej” i „Zaawansowane” */
+  .strona { display:grid; grid-template-columns:230px minmax(0,1fr); gap:20px; align-items:start; }
+  #spis { position:sticky; top:16px; max-height:calc(100vh - 32px); display:flex; flex-direction:column; gap:8px; }
+  #spis input { flex:none; width:100%; }
+  #spisLista { overflow:auto; display:flex; flex-direction:column; }
+  #spisLista a { flex:none; padding:6px 8px; border-radius:6px; font-size:13px; line-height:1.35; color:var(--txt); text-decoration:none; }
+  #spisLista a:hover { background:rgba(255,255,255,.08); }
+  #spisLista a:focus-visible, summary:focus-visible { outline:2px solid var(--acc); outline-offset:-2px; }
+  #spisBrak { font-size:12px; color:var(--warn); }
+  section { scroll-margin-top:16px; }
+  input, textarea, .chip, .log, #kResult { unicode-bidi:plaintext; }   /* domeny, selektory i napisy mają własny kierunek, także w arabskim menu */
+  .domyslna { margin-inline-start:6px; padding:0 5px; border:0; border-radius:4px; background:rgba(129,140,248,.15); color:var(--acc); font-size:14px; line-height:1.3; cursor:pointer; }
+  .domyslna:hover { background:rgba(129,140,248,.35); }
+  .nie, #grid:not(.szukam) .inny { display:none !important; }
+  /* [AGENT-EXP] 2026-12-27: lista domen — kafelki w kolumnach */
+  .domeny { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:6px; margin-top:10px; max-height:560px; overflow:auto; }
+  .domeny .naglowek { grid-column:1 / -1; display:flex; align-items:center; gap:8px; margin-top:6px; font-size:12px; color:var(--muted); }
+  .domena { display:flex; align-items:center; gap:8px; min-width:0; padding:5px 8px; background:rgba(0,0,0,.22); border:1px solid var(--line); border-radius:8px; }
+  .domena:hover { border-color:#3f3a8a; }
+  .domena .nazwa { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+  .domena.wyl .nazwa { color:var(--muted); text-decoration:line-through; }
+  .domena .sw { width:32px; height:18px; }
+  .domena .sw span::before { width:12px; height:12px; }
+  .domena .sw input:checked + span::before { transform:translateX(14px); }
+  [dir=rtl] .domena .sw input:checked + span::before { transform:translateX(-14px); }
+  .domena .usun { flex:none; padding:2px 5px; border:0; border-radius:4px; background:none; color:var(--txt); opacity:.45; cursor:pointer; font-size:12px; }
+  .domena .usun:hover, .domena .usun:focus-visible { opacity:1; background:rgba(127,29,29,.5); }
+  .note:empty { display:none; }
+  /* [AGENT-EXP] 2026-12-27: Kreator napisów */
+  .etykieta { display:block; margin-top:14px; font-size:13px; }
+  .linia { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+  .linia #kKarta { flex:1 1 260px; min-width:0; max-width:none; }
+  #kLista { display:flex; flex-direction:column; gap:6px; margin-top:8px; max-height:420px; overflow:auto; }
+  .zrodlo { flex:none; }
+  .zrodlo .nazwa { flex:0 0 190px; }
+  .zrodlo .nazwa .note { margin:0; }
+  .selektory { flex:1; min-width:0; display:flex; flex-wrap:wrap; gap:6px; }
+  .selektor { display:flex; align-items:center; gap:2px; min-width:0; max-width:100%; padding:1px 2px 1px 8px; background:rgba(129,140,248,.12); border-radius:6px; }
+  .selektor code { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:12px ui-monospace, Consolas, monospace; unicode-bidi:plaintext; }
+  .reczne { margin-top:14px; padding-top:10px; border-top:1px solid rgba(255,255,255,.06); }
+  .reczne > summary { cursor:pointer; color:var(--acc); width:fit-content; font-size:13px; font-weight:600; }
+  .wynik { display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:100%; margin-top:6px; text-align:start; }
+  .wynik code { color:var(--acc); font:12px ui-monospace, Consolas, monospace; word-break:break-all; }
+  @media (max-width:560px) { .zrodlo { flex-wrap:wrap; } .zrodlo .nazwa { flex:1 1 60%; } .selektory { flex-basis:100%; } }
+  .jezyk-lektora { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:6px; font-size:12px; color:var(--muted); }
+  .jezyk-lektora b { color:var(--acc); }
+  .blok + .blok { margin-top:16px; padding-top:14px; border-top:1px solid var(--line); }
+  .blok h3 { margin:0 0 4px; font-size:14px; font-weight:600; }
+  #aiMemList { max-height:320px; overflow:auto; }
+  .wiecej { font-size:12px; color:var(--muted); }
+  .wiecej summary, .zaaw summary { cursor:pointer; color:var(--acc); width:fit-content; }
+  .zaaw { border-top:1px solid rgba(255,255,255,.06); padding-top:9px; }
+  .zaaw > summary { font-size:13px; font-weight:600; }
+  @media (max-width:900px) {
+    .strona { grid-template-columns:minmax(0,1fr); }
+    #spis { position:static; max-height:none; min-width:0; }
+    #spisLista { flex-direction:row; }
+    #spisLista a { white-space:nowrap; }
+  }
   .row { display:flex; align-items:center; gap:12px; padding:9px 0; border-top:1px solid rgba(255,255,255,.06); flex-wrap:wrap; }
   .row.first, h2 + .sub + .row { border-top:none; }
   /* [AGENT-EXP] 2026-10-17: opis ma min. ~220 px; gdy pole (lista, tekst) się nie mieści obok, schodzi pod opis —
      wcześniej długa lista ściskała opis do jednego wyrazu na linię */
   .row .lbl { flex:1 1 220px; min-width:0; }
-  .row > select { flex:0 1 auto; max-width:100%; min-width:0; margin-left:auto; }
+  .row:has(input:disabled) { opacity:.5; }
+  .row > select { flex:0 1 auto; max-width:100%; min-width:0; margin-inline-start:auto; }
   .row > input[type=text], .row > input[type=password] { flex:1 1 100%; }
   .row .lbl b { display:block; font-weight:600; font-size:14px; }
   .row .lbl span { color:var(--muted); font-size:12px; }
-  .val { min-width:64px; text-align:right; font-variant-numeric:tabular-nums; color:var(--acc); font-weight:600; font-size:14px; }
+  .uwaga { color:var(--muted); font-size:12px; }
+  .val { min-width:64px; text-align:end; font-variant-numeric:tabular-nums; color:var(--acc); font-weight:600; font-size:14px; }
   input[type=range] { flex:1 1 120px; min-width:90px; accent-color:var(--acc2); }
   input[type=checkbox], input[type=radio] { accent-color:var(--acc2); }
   select, input[type=text], input[type=password], input[type=number], input[type=search], input[type=url] { background:rgba(0,0,0,.3); color:var(--txt); border:1px solid var(--line); border-radius:6px; padding:7px 10px; font-size:13px; font-family:inherit; max-width:100%; outline:none; }
@@ -53,27 +116,29 @@
   .sw { position:relative; width:44px; height:24px; flex:none; cursor:pointer; }
   .sw input { opacity:0; width:0; height:0; }
   .sw span { position:absolute; inset:0; background:#2a2760; border-radius:24px; transition:.15s; }
-  .sw span::before { content:''; position:absolute; width:18px; height:18px; left:3px; top:3px; background:var(--muted); border-radius:50%; transition:.15s; }
+  .sw span::before { content:''; position:absolute; width:18px; height:18px; inset-inline-start:3px; top:3px; background:var(--muted); border-radius:50%; transition:.15s; }
   .sw input:checked + span { background:#3730a3; }
   .sw input:checked + span::before { transform:translateX(20px); background:var(--acc); }
+  [dir=rtl] .sw input:checked + span::before { transform:translateX(-20px); }
   .sw input:focus-visible + span { outline:2px solid var(--acc); outline-offset:2px; }
   .note { color:var(--muted); font-size:12px; margin-top:8px; }
   .live { color:var(--ok); font-size:12px; margin-top:8px; white-space:pre-wrap; word-break:break-word; }
   .live.warn { color:var(--warn); }
+  #nvidia { margin-top:10px; } #nvidia p { margin:6px 0; } #nvidia code { user-select:all; }
   .live.err { color:var(--err); }
   .warn { color:var(--warn); }
   .log { font:12px/1.5 ui-monospace, Consolas, monospace; color:var(--muted); white-space:pre-wrap; word-break:break-word; max-height:160px; overflow-y:auto; margin-top:8px; background:rgba(0,0,0,.25); border-radius:6px; padding:8px; }
   .chip { display:flex; align-items:center; gap:8px; padding:6px 8px; margin-top:6px; background:rgba(0,0,0,.3); border:1px solid var(--line); border-radius:6px; font:12px ui-monospace, Consolas, monospace; word-break:break-all; }
   .chip b { color:var(--acc); }
-  .chip .x { margin-left:auto; cursor:pointer; color:var(--err); }
-  #kResult { font-size:12px; color:var(--muted); margin-top:8px; word-break:break-word; white-space:pre-wrap; }
+  .chip .x { margin-inline-start:auto; cursor:pointer; color:var(--err); }
+  #kResult:empty { display:none; }
   a { color:var(--acc); }
   ::-webkit-scrollbar { width:10px; height:10px; }
   ::-webkit-scrollbar-thumb { background:rgba(129,140,248,.35); border-radius:10px; }
   ::-webkit-scrollbar-track { background:transparent; }
   /* [AGENT-EXP] 2026-10-26: 🧩 Układ popupu — kolumny zakładek z modułami */
-  .lay-toolbar .btn { margin-left:auto; }
-  .lay-toolbar select + .btn { margin-left:0; }
+  .lay-toolbar .btn { margin-inline-start:auto; }
+  .lay-toolbar select + .btn { margin-inline-start:0; }
   .lay-board { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-top:6px; }
   .lay-col { background:rgba(0,0,0,.22); border:1px solid var(--line); border-radius:10px; padding:8px; min-width:0; display:flex; flex-direction:column; }
   .lay-col-h { display:flex; align-items:center; justify-content:space-between; gap:6px; padding:2px 4px 8px; }
@@ -87,7 +152,7 @@
   .lay-chip.off { opacity:.55; }
   .lay-chip.dragging { opacity:.3; }
   .lay-chip.drop-before { box-shadow:0 -3px 0 0 var(--warn); }
-  .lay-top { display:flex; align-items:center; gap:6px; padding:6px 6px 6px 4px; cursor:grab; }
+  .lay-top { display:flex; align-items:center; gap:6px; padding-block:6px; padding-inline:4px 6px; cursor:grab; }
   .lay-top:active { cursor:grabbing; }
   .lay-grip { color:var(--muted); width:14px; text-align:center; flex:none; }
   .lay-name { flex:1; min-width:0; font-size:13px; line-height:1.3; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; }
@@ -98,7 +163,7 @@
   .lay-more { flex:none; width:24px; height:24px; padding:0; border:1px solid var(--line); border-radius:6px; background:rgba(255,255,255,.05); color:var(--txt); cursor:pointer; }
   .lay-more:hover { background:rgba(255,255,255,.12); }
   .lay-more[aria-expanded="true"] { background:rgba(129,140,248,.2); border-color:var(--acc); }
-  .lay-det { padding:4px 8px 8px 24px; display:flex; flex-direction:column; gap:6px; border-top:1px solid rgba(255,255,255,.06); }
+  .lay-det { padding-block:4px 8px; padding-inline:24px 8px; display:flex; flex-direction:column; gap:6px; border-top:1px solid rgba(255,255,255,.06); }
   .lay-det[hidden] { display:none; }
   .lay-f { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); }
   .lay-f select { width:100%; max-width:none; padding:4px 8px; font-size:12px; }
@@ -122,9 +187,16 @@
     <img src="../../icon-128.png" alt="">
     <h1>Multilektor — <b>Ustawienia</b></h1>
     <label class="ui-lang-row" data-noi18n>🌐 <select class="ui-lang" data-ui-lang title="Język interfejsu / Interface language" aria-label="Język interfejsu / Interface language"><option value="pl">Polski</option><option value="en">English</option></select></label><!-- [AGENT-EXP] 2026-10-21 -->
-    <div id="status">Ustawienia zapisują się automatycznie.</div>
+    <div id="status" role="status">Ustawienia zapisują się automatycznie.</div>
   </header>
-  <div class="grid" id="grid"></div>
+  <div class="strona">
+    <nav id="spis" aria-label="Spis sekcji"><!-- [AGENT-EXP] 2026-12-27: options.js buildSpis -->
+      <input type="search" id="spisSzukaj" placeholder="🔍 Szukaj opcji…" aria-label="Szukaj opcji">
+      <div id="spisBrak" role="status"></div>
+      <div id="spisLista"></div>
+    </nav>
+    <div class="grid" id="grid"></div>
+  </div>
 </div>
 <!-- [AGENT-EXP] 2026-10-15: słownik fraz (idiomy z Pipera) dla AI Subtitle Translatora — przed options.js -->
 <script src="../../assets/phrase_dict.js"></script>

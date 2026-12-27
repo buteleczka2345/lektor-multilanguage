@@ -1,4 +1,4 @@
-# Multilektor 3.7.7
+# Multilektor 3.7.9
 
 Rozszerzenie do przeglądarek Chrome / Edge (Manifest V3), które **czyta napisy z filmów i seriali głosem lektora** (text-to-speech), dzięki czemu możesz słuchać tłumaczenia zamiast go czytać na ekranie.
 
@@ -7,6 +7,25 @@ Rozszerzenie do przeglądarek Chrome / Edge (Manifest V3), które **czyta napisy
 ## Co to w zasadzie jest?
 
 Multilektor to **wielojęzyczny lektor napisów** dla stron streamingowych. Pobiera napisy wyświetlane na stronie (YouTube, Netflix, Prime Video i wiele innych) i odtwarza je głosem syntetycznym w czasie rzeczywistym. Działa jak osobisty lektor filmowy wbudowany w przeglądarkę — nie musisz szukać zewnętrznych plików z napisami ani korzystać z osobnych programów do tłumaczenia.
+
+---
+
+## Co nowego w 3.7.9
+
+- **Język lektora:** jeden wybór spośród 176 języków przestawia tłumaczenie, głos, cenzora i menu.
+- **Nowe głosy w przeglądarce, bez serwera:** Kokoro, Kitten TTS 2, MeloTTS, Africa TTS, Matcha w kolejnych językach. Wybrany głos pobiera się raz i potem działa bez internetu.
+- **Własny głos z folderu:** wskazujesz folder, a Multilektor sam rozpoznaje, do którego silnika pasuje.
+- **Czytanie zaznaczonego tekstu i całych książek** z pauzą i wznowieniem.
+- **Dokładniejszy cenzor:** na YouTube korzysta z czasu słów z napisów automatycznych, działa też w karcie w tle; listy słów dla 140 języków.
+- **Nowe Ustawienia:** spis sekcji, wyszukiwarka, prostsze nazwy opcji.
+
+---
+
+## Jak zainstalować?
+
+1. Pobierz `Multilektor-3.7.9.zip` ze strony [Releases](https://github.com/buteleczka2345/lektor-multilanguage/releases/latest) i rozpakuj.
+2. Otwórz `chrome://extensions` i włącz „Tryb dewelopera”.
+3. Kliknij „Załaduj rozpakowane” i wskaż rozpakowany folder.
 
 ---
 
@@ -23,11 +42,11 @@ Multilektor to **wielojęzyczny lektor napisów** dla stron streamingowych. Pobi
 
 | Funkcja | Opis |
 |---------|------|
-| **Lektor napisów** | Czyta napisy z ekranu głosem (Sherpa VITS lub Matcha TTS) w czasie rzeczywistym |
+| **Lektor napisów** | Czyta napisy głosem w 176 językach (Matcha, Phonon, Kokoro, Kitten, MeloTTS, Supertonic, Piper, NeuTTS, Africa TTS, głos przeglądarki) |
 | **Obsługa wielu platform** | Netflix, YouTube, Prime Video, Amazon, IQ.com, IQiyi, Dailymotion, Rumble, Viki, Wet.vip, Bilibili, HBO Max, Max |
-| **Cenzor** | Filtruje niechciane słowa w mowie lektora i dźwięku filmu |
+| **Cenzor** | Wycisza przekleństwa w mowie lektora i w dźwięku filmu (listy dla 140 języków + własne słowa) |
 | **Łowca napisów** | Wyszukuje napisy online dla oglądanego filmu/serialu |
-| **AI Subtitle Translator** | Tłumaczy napisy z użyciem sztucznej inteligencji |
+| **Tłumacz napisów** | Tłumaczy pliki napisów albo napisy z filmu i zapisuje je jako .srt |
 | **OCR** | Rozpoznawanie tekstu z wbudowanych napisów w wideo |
 | **Nagrywanie lektora (REC)** | Zapisuje wypowiedzi lektora do pliku audio WAV |
 | **Karta głosowa** | Odszumianie, wybór języka filmu, tryb lektora / same napisy |
@@ -40,8 +59,7 @@ Multilektor to **wielojęzyczny lektor napisów** dla stron streamingowych. Pobi
 
 - **JavaScript (ES Modules), HTML, CSS**
 - **Chrome Extension API** (offscreen, storage, scripting, tabCapture, webRequest)
-- **Sherpa-ONNX / VITS Piper** – synteza mowy po polsku
-- **Matcha TTS** – alternatywny silnik głosu
+- **ONNX Runtime Web, Sherpa-ONNX, WebAssembly** – synteza mowy w przeglądarce
 - **espeak-ng** – baza głosów i fonemów
 - **PaddleOCR / silnik OCR** – rozpoznawanie tekstu z obrazu
 - **IndexedDB** – pamięć podręczna napisów i sesji nagrań
@@ -71,6 +89,9 @@ Wszystkie pliki źródłowe znajdują się w folderach:
 - `ocr/` – zasoby OCR
 - `ppocr/` – PaddleOCR
 - `matcha_web/` – Matcha TTS
+- `phonon_web/` – Phonon
+- `kokoro_web/` – Kokoro, Kitten, MeloTTS, Africa TTS
+- `neutts_web/` – NeuTTS
 
 ---
 
@@ -91,8 +112,10 @@ Wspólnie możemy zrobić z Multilektora jeszcze lepsze narzędzie dla społeczn
 
 Projekt udostępniany jest na licencji LICENSE (plik w repozytorium). Możesz go swobodnie używać i modyfikować zgodnie z jej warunkami.
 
+Modele głosów i dołączone silniki mają własne licencje. **Tylko do użytku niekomercyjnego** są m.in.: polski Phonon w paczce ([phonon-40m](https://huggingface.co/collections/gradium/phonon), Gradium, CC BY-NC 4.0), Africa TTS, głosy MMS i chińska Matcha „Baker”.
+
 ---
 
 **Autor:** buteleczka2345  
-**Wersja:** 3.7.7  
+**Wersja:** 3.7.9  
 **Repozytorium:** https://github.com/buteleczka2345/lektor-multilanguage

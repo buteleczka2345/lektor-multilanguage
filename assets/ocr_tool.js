@@ -22,10 +22,15 @@
         chrome.storage.onChanged.addListener(function (ch, area) { if (area === 'local' && ch.extTrJoinSentences) zdOn = ch.extTrJoinSentences.newValue !== false; });
     } catch (e) {}
     function zdPlain(t) { return String(t || '').replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').trim(); }
-    function zdEnds(t) { return /[.!?…。！？♪\])]["'”’»]*$/.test(zdPlain(t)); }
+    // [AGENT-EXP] 2026-12-27: koniec zdania w każdym piśmie (arabskie ؟, hindi ।, ormiańskie ։, greckie ;, 」 po znaku). Japoński, koreański, chiński, tajski itd.
+    // zwykle nie mają kropek, więc tam linijka jest całym zdaniem, chyba że kończy się przecinkiem albo partykułą, po której zdanie idzie dalej.
+    var ZD_KONIEC = /([.!?…。．！？｡♪\])）】］؟۔।॥։።။។\u037e]|\p{Script=Greek};)["'”’»」』】）]*$/u;
+    var ZD_BEZ_KROPEK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]["'”’»」』】）]*$/u;
+    var ZD_DALEJ = /(て|で|に|を|が|は|と|も|へ|や|から|まで|より|けど|けれど|ので|のに|たら|なら)$|(?<=[가-힣])(은|는|을|를|이|가|에|에서|의|와|과|도|로|고|서|면|지만|는데|니까)$/;
+    function zdEnds(t) { t = zdPlain(t); return ZD_KONIEC.test(t) || (ZD_BEZ_KROPEK.test(t) && !ZD_DALEJ.test(t)); }
     function zdEllipsis(t) { return /(\.\.\.|…)["'”’»]*$/.test(zdPlain(t)); }
     // nowa osoba („- Hi.”) albo dźwięk / muzyka („[wzdycha]”, „♪”) — od tego nie zaczyna się dalszy ciąg zdania
-    function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪]/.test(zdPlain(t)); }
+    function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪（【「『]/.test(zdPlain(t)); }
     // Czy „next” to dalszy ciąg zdania „cur” (gapMs = przerwa między nimi).
     function zdContinues(cur, next, gapMs) {
         var c = zdPlain(cur), n = zdPlain(next);
@@ -156,29 +161,24 @@
     const HOST = location.hostname || '';
     const DEF_REGION = [0, 0.62, 1, 0.38];
     const OCR_LANGS = { pl: 'pol', en: 'eng', de: 'deu', fr: 'fra', es: 'spa', it: 'ita', ru: 'rus', uk: 'ukr', ja: 'jpn', ko: 'kor', zh: 'chi_sim' };
-    const st = { on: false, busy: false, timer: 0, sig: null, last: '', lang: '', region: DEF_REGION.slice(), fails: 0, cv: null, cv2: null, cv3: null, status: '', engine: 'tesseract',
-        tr: 'skrypt', esig: null, askAt: 0, asked: 0, skipped: 0, nextCap: 0,
+    const st = { on: false, busy: false, timer: 0, sig: null, last: '', lang: '', region: DEF_REGION.slice(), fails: 0, cv: null, cv2: null, cv3: null, status: '', engine: 'ppocr6s',
+        tr: 'skrypt', nextCap: 0, czarnyOd: 0,
         auto: false, afScreen: false, finding: false, autoAt: 0, quiet: 0, quietAt: 0, afNote: '', cvA: null,
         big: true, bigSize: 'l', bigLinger: 2500 };   // [AGENT-EXP] 2026-10-19: 🔠 duże napisy na filmie (ocrToolBigSubs / ocrToolBigSize)   // [AGENT-EXP] 🎯 auto-ramka   // [AGENT-EXP] tr = kto tłumaczy; esig/askAt/asked/skipped = krawędzie liter (PP-OCR)
     // [AGENT-EXP] kto tłumaczy (menu CC → „Kto tłumaczy”, storage ocrToolTr):
     //   skrypt = silnik z ustawień rozszerzenia (przy „lokalnym” — Bing), google / bing = ten silnik,
     //   strona = Immersive Translate / TWP przez element-most (brak odpowiedzi w 2,5 s → silnik rozszerzenia)
-    function trKey(v) { return v === 'google' || v === 'bing' || v === 'deepl' || v === 'strona' || v === 'lokalny' ? v : 'skrypt'; }   // [AGENT-EXP] lokalny = tylko Translator Chrome, bez sieci
-    // [AGENT-EXP] (cz. 4) wykrywanie zmiany napisu dla PP-OCR (storage ocrToolDetect): 'jasnosc' = jak przed zmianami
-    // (domyślnie — łapie każdy napis), 'krawedzie' = krawędzie liter (mniej zapytań, ale tylko jasne białe/żółte napisy;
-    // szare / kolorowe uchodziły za „brak liter” i część kwestii przepadała).
-    function detKey(v) { return v === 'krawedzie' ? 'krawedzie' : 'jasnosc'; }
+    function trKey(v) { return v === 'google' || v === 'bing' || v === 'strona' || v === 'lokalny' ? v : 'skrypt'; }   // [AGENT-EXP] lokalny = tylko Translator Chrome, bez sieci
     function bigSizeKey(v) { return v === 'm' || v === 'xl' ? v : 'l'; }   // [AGENT-EXP] 2026-10-19 🔠 m / l / xl
     // [AGENT-EXP] 2026-10-19: ile ms napis zostaje na ekranie PO zniknięciu oryginału (cisza) — domyślnie 2,5 s
     function bigLingerMs(v) { const n = Number(v); return [0, 1000, 2500, 4000, 6000].indexOf(n) >= 0 ? n : 2500; }
     let lektorOn = true, duckLevel = 20;
 
     try {
-        chrome.storage.local.get(['ocrToolLang', 'ocrToolRegions', 'enabled', 'duckLevel', 'ocrToolEngine', 'ocrToolTr', 'ocrToolDetect', 'ocrToolBoxPos', 'ocrToolAutoFrame', 'ocrToolBigSubs', 'ocrToolBigSize', 'ocrToolBigLinger'], (r) => {
+        chrome.storage.local.get(['ocrToolLang', 'ocrToolRegions', 'enabled', 'duckLevel', 'ocrToolEngine', 'ocrToolTr', 'ocrToolBoxPos', 'ocrToolAutoFrame', 'ocrToolBigSubs', 'ocrToolBigSize', 'ocrToolBigLinger'], (r) => {
             r = r || {};
             st.engine = engineKey(r.ocrToolEngine);
             st.tr = trKey(r.ocrToolTr); if (boxTr) boxTr.value = st.tr;   // [AGENT-EXP]
-            st.detect = detKey(r.ocrToolDetect);   // [AGENT-EXP]
             st.auto = r.ocrToolAutoFrame === true;   // [AGENT-EXP] 🎯 auto-ramka
             st.big = r.ocrToolBigSubs !== false; st.bigSize = bigSizeKey(r.ocrToolBigSize); st.bigLinger = bigLingerMs(r.ocrToolBigLinger);   // [AGENT-EXP] 2026-10-19 🔠
             const bp = r.ocrToolBoxPos && r.ocrToolBoxPos[HOST];   // [AGENT-EXP] (cz. 5) zapamiętane miejsce okienka OCR
@@ -192,9 +192,8 @@
         chrome.storage.onChanged.addListener((ch, area) => {
             if (area !== 'local') return;
             if (ch.ocrToolLang) { st.lang = ch.ocrToolLang.newValue || ''; st.sig = null; st.last = ''; ui(); }
-            if (ch.ocrToolEngine) { st.engine = engineKey(ch.ocrToolEngine.newValue); st.sig = null; st.last = ''; if (st.on) setStatus('silnik: ' + engineLabel()); }
+            if (ch.ocrToolEngine) { st.engine = engineKey(ch.ocrToolEngine.newValue); st.sig = null; st.last = ''; if (st.on) setStatus('działa — ' + engineLabel()); }
             if (ch.ocrToolAutoFrame) { st.auto = ch.ocrToolAutoFrame.newValue === true; st.quiet = 0; st.quietAt = 0; st.afNote = ''; if (st.auto && st.on) { const v = bigVideo(); if (v) autoFind(v); } }   // [AGENT-EXP] 🎯
-            if (ch.ocrToolDetect) { st.detect = detKey(ch.ocrToolDetect.newValue); st.sig = null; st.esig = null; }   // [AGENT-EXP]
             if (ch.ocrToolTr) { st.tr = trKey(ch.ocrToolTr.newValue); if (boxTr) boxTr.value = st.tr; br.misses = 0; br.offUntil = 0; if (st.tr !== 'strona') bridgeHide(); showEng(''); }   // [AGENT-EXP]
             if (ch.enabled) lektorOn = ch.enabled.newValue !== false;
             if (ch.ocrToolBigSubs) { st.big = ch.ocrToolBigSubs.newValue !== false; if (!st.big) bigHide(true); }   // [AGENT-EXP] 2026-10-19 🔠
@@ -211,24 +210,11 @@
         if (l.indexOf('eng') === -1) l.push('eng');
         return l.slice(0, 3).join('+');
     }
-    // [PP-OCR] Silnik do wyboru (menu CC): Tesseract (czarno-biały zrzut, wiele języków) albo PP-OCR (kolorowy zrzut,
-    // lepszy na kolorowym/ruchliwym tle i dla chińskiego). PP-OCR ma modele: łaciński (pl/en/de/fr/es/it…) i chiński
-    // (też japoński/angielski). Dla innych pism (cyrylica, koreański) automatycznie Tesseract.
-    // [PP-OCRv6] ocrToolEngine: 'tesseract' | 'ppocr6t' (v6 tiny) | 'ppocr6s' (v6 small); stare 'ppocr' (usunięty v5) → small.
-    // v6 to jeden wielojęzyczny model (łacińskie + chiński); japońskiego tiny nie zna → wtedy small.
-    function engineKey(v) { return v === 'ppocr6t' ? 'ppocr6t' : (v === 'ppocr6s' || v === 'ppocr') ? 'ppocr6s' : 'tesseract'; }
-    function ppModel() {
-        const l = langs();
-        if (/rus|ukr|kor/.test(l)) return '';
-        return st.engine === 'ppocr6t' && !/jpn/.test(l) ? 'v6tiny' : 'v6small';
-    }
-    function isPp() { return st.engine !== 'tesseract'; }
-    function useEngine() { return isPp() && ppModel() ? 'ppocr' : 'tesseract'; }
-    function engineLabel() {
-        if (isPp() && !ppModel()) return 'Tesseract (PP-OCR nie ma tego języka)';
-        const m = ppModel();
-        return useEngine() === 'ppocr' ? (m === 'v6tiny' ? 'PP-OCRv6 tiny' : 'PP-OCRv6 small') : 'Tesseract ' + langs();
-    }
+    // [AGENT-EXP] 2026-12-27: jeden silnik dla wszystkich języków (src/offscreen/ppocr_engine.js). Pomiar w 12 językach na ruchliwym tle:
+    // PP-OCR small 96–100%, dawny domyślny Tesseract 0–92%. 'ppocr6t' = szybki (słabszy komputer), każda inna zapisana wartość = dokładny.
+    function engineKey(v) { return v === 'ppocr6t' ? 'ppocr6t' : 'ppocr6s'; }
+    function ppModel() { return st.engine === 'ppocr6t' && !/jpn/.test(st.lang) ? 'v6tiny' : 'v6small'; }   // japońskiego szybki nie zna
+    function engineLabel() { return ppModel() === 'v6tiny' ? 'odczyt szybki' : 'odczyt dokładny'; }
     // ---------- [EKRAN] źródło zrzutu ----------
     // Ramka w obrazie filmu → piksele prosto z <video> (szybko). Ramka wychodzi poza obraz (czarny pasek pod filmem,
     // napisy rysowane przez stronę) → zrzut widocznej części karty (chrome.tabs.captureVisibleTab, tylko główna ramka;
@@ -242,7 +228,7 @@
     function loadImg(url) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error('screen:obraz')); i.src = url; }); }
     // [AGENT-EXP] okienka lektora chowane na czas zrzutu ekranu — inaczej OCR czytał własne teksty lektora
     // (panel z przeczytanymi kwestiami, nakładka z czytanym tekstem, ustawienia, Łowca), które leżą w ramce.
-    const OWN_UI = '[data-lektor-ocr],[data-lektor-cc],[data-lektor-ui],[data-ush-host],#lektor-controls-bar,#lektor-settings-sheet,#lektor-settings-gear,[id^="livedub-"]';
+    const OWN_UI = '[data-lektor-ocr],[data-lektor-cc],[data-lektor-ui],[data-ush-host],#lektor-controls-bar,#lektor-progress-bar,#lektor-settings-sheet,#lektor-settings-gear,[id^="livedub-"]';
     // [AGENT-EXP] zrzut widocznej części karty; na ten czas chowamy okienka lektora nachodzące na prostokąt x0..x1, y0..y1
     async function screenShot(x0, y0, x1, y1) {
         const hidden = [];
@@ -285,34 +271,16 @@
         const c = st.cv3; c.width = dw; c.height = dh;
         const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(g.src, sx, sy, sw, sh, 0, 0, dw, dh);
         const d = x.getImageData(0, 0, dw, dh).data, gw = 48, gh = 12, n = gw * gh;
-        // [AGENT-EXP] obok średniej jasności w każdym polu siatki liczymy GĘSTOŚĆ KRAWĘDZI LITER — tylko skoki,
-        // przy których jedna strona jest jasna jak napis (biały/żółty), a różnica duża. Brzeg obwódka↔tło się nie
-        // liczy, więc zmiana tła (cięcie sceny, wybuch, światło) nie budzi OCR; zmiana napisu — tak.
-        const grid = new Float32Array(n), cnt = new Float32Array(n), edge = new Float32Array(n);
-        const sw2 = Math.ceil(dw / 2), sh2 = Math.ceil(dh / 2), L = new Uint8Array(sw2 * sh2);
-        for (let y = 0, j = 0; y < dh; y += 2) for (let xx = 0; xx < dw; xx += 2, j++) {
-            const p = (y * dw + xx) * 4; L[j] = (d[p] * 77 + d[p + 1] * 151 + d[p + 2] * 28) >> 8;
+        const grid = new Float32Array(n), cnt = new Float32Array(n);
+        for (let y = 0; y < dh; y += 2) for (let xx = 0; xx < dw; xx += 2) {
+            const p = (y * dw + xx) * 4, gi = ((y * gh / dh) | 0) * gw + ((xx * gw / dw) | 0);
+            grid[gi] += (d[p] * 77 + d[p + 1] * 151 + d[p + 2] * 28) >> 8; cnt[gi]++;
         }
-        for (let ry = 0; ry < sh2; ry++) for (let rx = 0; rx < sw2; rx++) {
-            const j = ry * sw2 + rx, l = L[j], gi = ((ry * 2 * gh / dh) | 0) * gw + ((rx * 2 * gw / dw) | 0);
-            grid[gi] += l; cnt[gi]++;
-            const nr = rx + 1 < sw2 ? L[j + 1] : l, nd = ry + 1 < sh2 ? L[j + sw2] : l;
-            if ((Math.max(l, nr) >= OCR_LETTER_L && Math.abs(l - nr) >= OCR_EDGE_T)
-                || (Math.max(l, nd) >= OCR_LETTER_L && Math.abs(l - nd) >= OCR_EDGE_T)) edge[gi]++;
-        }
-        let textCells = 0;
-        for (let i = 0; i < n; i++) {
-            if (cnt[i]) { grid[i] /= cnt[i]; edge[i] = edge[i] * 255 / cnt[i]; }
-            if (edge[i] >= OCR_TEXT_CELL) textCells++;
-        }
-        return { canvas: c, grid, edge, text: textCells >= 2 };
+        for (let i = 0; i < n; i++) if (cnt[i]) grid[i] /= cnt[i];
+        return { canvas: c, grid };
     }
-    const OCR_LETTER_L = 190;    // [AGENT-EXP] jasność „litery” (biały ≈ 255, żółty ≈ 227, jasnoszary ≈ 200)
-    const OCR_EDGE_T = 80;       // [AGENT-EXP] skok jasności sąsiednich próbek = brzeg litery
-    const OCR_TEXT_CELL = 38;    // [AGENT-EXP] pole „z literami” = ≥15% próbek to krawędzie (skala 0–255)
-    const OCR_EDGE_DIFF = 20;    // [AGENT-EXP] zmiana gęstości krawędzi w polu (≈8%) = „inny napis”
-    // zmiana napisu przy kolorowym zrzucie: kilka komórek wyraźnie się zmieniło (t: próg, domyślnie jasność 18)
-    function changedColor(a, b, t) { if (!a) return true; t = t || 18; let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > t) n++; return n >= 3; }
+    // zmiana napisu przy kolorowym zrzucie: kilka komórek wyraźnie się zmieniło (jasność o 18)
+    function changedColor(a, b) { if (!a) return true; const t = 18; let n = 0; for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > t) n++; return n >= 3; }
     function bigVideo() {
         const vs = document.querySelectorAll('video'); let best = null, ba = 0;
         for (const v of vs) { const r = v.getBoundingClientRect(), a = r.width * r.height; if (a > ba && v.videoWidth) { ba = a; best = v; } }
@@ -322,50 +290,27 @@
         return new Promise((res) => { try { chrome.runtime.sendMessage(msg, (r) => { void chrome.runtime.lastError; res(r || null); }); } catch (e) { res(null); } });
     }
 
-    // ---------- zrzut ramki: jasny tekst → czarny na białym + „odcisk” do wykrywania zmian ----------
-    function otsu(hist, total) {
-        let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
-        let wB = 0, sB = 0, best = 0, thr = 128;
-        for (let i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; const wF = total - wB; if (!wF) break; sB += i * hist[i]; const mB = sB / wB, mF = (sum - sB) / wF; const v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; thr = i; } }
-        return thr;
-    }
-    function capture(g) {
-        const sx = Math.round(g.sx), sy = Math.round(g.sy), sw = Math.round(g.sw), sh = Math.round(g.sh);
-        const k = Math.min(2, 1100 / sw), dw = Math.max(32, Math.round(sw * k)), dh = Math.max(16, Math.round(sh * k));
-        if (!st.cv) { st.cv = document.createElement('canvas'); st.cv2 = document.createElement('canvas'); }
-        const cv = st.cv, c2 = st.cv2; cv.width = c2.width = dw; cv.height = c2.height = dh;
-        const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(g.src, sx, sy, sw, sh, 0, 0, dw, dh);
-        const d = x.getImageData(0, 0, dw, dh).data, n = dw * dh, lum = new Uint8Array(n), hist = new Uint32Array(256);
-        for (let i = 0, p = 0; i < n; i++, p += 4) { const l = (d[p] * 77 + d[p + 1] * 151 + d[p + 2] * 28) >> 8; lum[i] = l; hist[l]++; }
-        const thr = Math.max(150, Math.min(235, otsu(hist, n)));
-        const out = x.createImageData(dw, dh), o = out.data; let on = 0; const gw = 48, gh = 12, grid = new Float32Array(gw * gh);
-        for (let y = 0; y < dh; y++) for (let xx = 0; xx < dw; xx++) {
-            const i = y * dw + xx, t = lum[i] >= thr, q = i * 4, val = t ? 0 : 255; o[q] = o[q + 1] = o[q + 2] = val; o[q + 3] = 255;
-            if (t) { on++; grid[((y * gh / dh) | 0) * gw + ((xx * gw / dw) | 0)] += 1; }
-        }
-        c2.getContext('2d').putImageData(out, 0, 0);
-        return { canvas: c2, ratio: on / n, grid };
-    }
-    function changed(a, b) { if (!a) return true; let s = 0, m = 0; for (let i = 0; i < a.length; i++) { s += Math.abs(a[i] - b[i]); m += Math.max(a[i], b[i]); } return m > 0 && s / m > 0.12; }
     const CJK = /[぀-ヿ㐀-鿿가-힯豈-﫿]/g;
     function clean(lines) {
         const keep = [];
         for (const l of lines || []) {
             let t = String(l.text || '').replace(/[|\\{}~_`^<>]+/g, ' ').replace(/\s+/g, ' ').trim();
-            t = t.replace(/([぀-ヿ㐀-鿿가-힯豈-﫿])\s+(?=[぀-ヿ㐀-鿿가-힯豈-﫿])/g, '$1');
+            t = t.replace(/([぀-ヿ㐀-鿿豈-﫿])\s+(?=[぀-ヿ㐀-鿿豈-﫿])/g, '$1');   // koreański ma spacje między słowami — zostają
             const nLat = t.replace(/[^A-Za-zÀ-žЀ-ӿ]/g, '').length, nCjk = (t.match(CJK) || []).length;
             if ((l.conf || 0) < 55 || nLat + 2 * nCjk < 3) continue;
             keep.push(t);
         }
         return keep.join(' ');
     }
+    // ten sam napis? odległość edycyjna, nie litera pod literą — jedna zgubiona litera przesuwała resztę i napis szedł drugi raz
     function similar(a, b) {
         if (!a || !b) return false;
         a = a.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ''); b = b.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
         if (a === b) return true;
         const n = Math.max(a.length, b.length); if (n < 4 || Math.abs(a.length - b.length) > n * 0.3) return false;
-        let same = 0; const m = Math.min(a.length, b.length); for (let i = 0; i < m; i++) if (a[i] === b[i]) same++;
-        return same / n > 0.82;
+        let d = Array.from({ length: b.length + 1 }, (_, i) => i);
+        for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const q = d[j]; d[j] = Math.min(q + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } }
+        return 1 - d[b.length] / n > 0.75;
     }
 
     // ---------- lektor: polski od razu, obcy przez tłumacza (EXT_TR_LIVE), kolejność zachowana ----------
@@ -375,6 +320,14 @@
     // „mocne” = tylko polskie słowa; „słabe” = krótkie, które zdarzają się też w innych językach.
     const PL_STRONG = /(?<!\p{L})(nie|się|że|jest|jak|ale|już|tak|czy|dla|być|był|była|było|są|przez|tylko|bardzo|mnie|może|tego|jestem|jesteś|wszystko|dobrze|proszę|dziękuję|chcę|wiem|jeszcze|teraz|gdzie|kiedy|dlaczego|tutaj|sobie|mój|moja|twój|twoja|ty|co)(?!\p{L})/giu;
     const PL_WEAK = /(?<!\p{L})(tam|na|za|od|ze|lub|to|w|z|i)(?!\p{L})/giu;
+    // [AGENT-EXP] 2026-12-26: 🌍 język lektora. gotowy() = napis już w tym języku (polski: jak dotąd; inny: tylko gdy OCR ma ustawiony właśnie ten język)
+    function TGT() { return self.MLi18n && self.MLi18n.tgt ? self.MLi18n.tgt() : 'pl'; }
+    function gotowy(txt) {
+        const lg = langs();
+        if (TGT() === 'pl') return lg === 'pol' || looksPolish(txt);
+        if (st.lang && lg.indexOf('+') < 0) return self.MLi18n.isTgt(OCR_TO_TR[lg]);
+        return /[\u0400-\u04ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3]/.test(txt) && self.MLi18n.isTgt(locLang(txt));   // automatycznie: poznajemy po piśmie
+    }
     function looksPolish(s) {
         s = String(s || '');
         const words = (s.match(/\p{L}+/gu) || []).length;
@@ -397,19 +350,19 @@
     function say(text) {
         // [AGENT-EXP] 2026-10-19: 🔠 duże napisy — tłumaczenie idzie na ekran OD RAZU, gdy tylko przyjdzie (bez
         // czekania na lektora), także przy WYŁĄCZONYM lektorze. Lektor (gdy włączony) czyta po swojemu, później.
-        const speak = lektorOn, wantBig = st.big;
+        const speak = lektorOn, wantBig = st.big && !gotowy(text);   // [AGENT-EXP] 2026-12-27: napis już w języku widza — nie powtarzamy go na filmie
         if (!speak && !wantBig) return;
-        const my = ++seq, lg = langs();
+        const my = ++seq;
         // [AGENT-EXP] tłumacz wg „Kto tłumaczy” + w okienku: kto przetłumaczył i ile to trwało (albo dlaczego nie)
         let ready;
-        if (lg !== 'pol' && !looksPolish(text)) {
+        if (!gotowy(text)) {
             const t0 = Date.now();
             showEng('🌐 tłumaczę (' + trLabel() + ')…');
             ready = trOne(text).then((r) => {
                 if (my === seq) showEng(r && r.text ? '🌐 ' + r.by + ' · ' + (Date.now() - t0) + ' ms' : '⚠️ ' + ((r && r.error) || 'brak tłumaczenia') + ' — kwestia pominięta');
                 return r && r.text ? String(r.text).trim() : '';
             });
-        } else { ready = Promise.resolve(text); if (lg !== 'pol') showEng('🇵🇱 po polsku — bez tłumaczenia'); }
+        } else { ready = Promise.resolve(text); if (langs() !== 'pol' && TGT() === 'pl') showEng('🇵🇱 po polsku — bez tłumaczenia'); }
         if (wantBig) {
             ready.then((pl) => {
                 if (!pl || !st.on || !st.big || my < bigSeq) return;   // starsze tłumaczenie nie zasłoni nowszego
@@ -423,15 +376,17 @@
             if (seq - my > 2) return;            // OCR już dalej — stary napis pomijamy
             if (pl === lastSaid) return;
             lastSaid = pl; duck(pl.length); showText(st.last, pl);
-            try { var LS = window.__LektorSched; if (LS) LS.setSource('OCR: napisy z obrazu', 0); } catch (e) {}   // [FIX 2026-11-02] „czytam z: …”
-            send({ action: 'TTS_PLAY', id: 'ocrt_' + Date.now() + '_' + my, text: pl.slice(0, 600), durationMs: 0 })
-                .then((r) => { if (r && r.status === 'blocked' && my === seq) showEng('🚫 kwestia pominięta — pasuje do listy Blokad'); });   // [AGENT-EXP]
+            const LS = window.__LektorSched;
+            LS.setSource('OCR: napisy z obrazu', 0);   // [FIX 2026-11-02] „czytam z: …”
+            LS.pauseFor(bigVideo());   // [AGENT-EXP] 2026-12-27
+            LS.send({ action: 'TTS_PLAY', id: 'ocrt_' + Date.now() + '_' + my, text: pl.slice(0, 600), durationMs: 0 },
+                (r) => { if (r && r.status === 'blocked' && my === seq) showEng('🚫 kwestia pominięta — pasuje do listy Blokad'); });   // [AGENT-EXP]
         }).catch(() => {});
     }
 
     // [AGENT-EXP] całe zdania: obcy napis z OCR czeka na dalszy ciąg zdania (zdLiveFeed), polski idzie od razu
     function sayZd(txt) {
-        if (!zdOn || langs() === 'pol' || looksPolish(txt)) { zdRelease(); say(txt); return; }
+        if (!zdOn || gotowy(txt)) { zdRelease(); say(txt); return; }
         zdLiveFeed(txt, say, 150);
     }
 
@@ -535,7 +490,7 @@
             // [AGENT-EXP] pas w obrazie filmu, ale znaleziony na zrzucie ekranu → czy to piksele filmu, czy napis strony?
             const scr = shot && inPicture(reg) && !(await afInVideo(v, reg));
             if (!st.on) return;
-            st.region = reg; st.afScreen = scr; st.sig = null; st.esig = null; st.last = '';
+            st.region = reg; st.afScreen = scr; st.sig = null; st.last = '';
             try { chrome.storage.local.get('ocrToolRegions', (r) => { const m = (r && r.ocrToolRegions) || {}; m[HOST] = reg; chrome.storage.local.set({ ocrToolRegions: m }); }); } catch (e) {}
             st.afNote = ' · 🎯 ramka ' + Math.round(reg[1] * 100) + '–' + Math.round((reg[1] + reg[3]) * 100) + '%' + (scr ? ' (napisy strony)' : '');
             setStatus('🎯 znalazłem napisy — ramka ustawiona (' + Math.round(reg[1] * 100) + '–' + Math.round((reg[1] + reg[3]) * 100) + '% wysokości)');
@@ -543,6 +498,13 @@
             st.finding = false; st.busy = false; st.quiet = 0; st.quietAt = 0;
             if (st.on && /^🎯 szukam/.test(st.status)) setStatus(old || 'działa');
         }
+    }
+
+    // cały obraz filmu czarny? (sama ramka może leżeć na czarnym pasie)
+    function czarny(v) {
+        const c = st.cvC || (st.cvC = document.createElement('canvas')); c.width = 32; c.height = 18;
+        const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(v, 0, 0, 32, 18);
+        return x.getImageData(0, 0, 32, 18).data.every((w, i) => i % 4 === 3 || w < 6);
     }
 
     // ---------- pętla ----------
@@ -555,52 +517,46 @@
             st.quietAt = now;
             if (st.quiet > AF_QUIET_MS && now - st.autoAt > AF_GAP_MS) { autoFind(v); return; }
         }
-        // [AGENT-EXP] zegar co 250 ms; Tesseract (cięższy zrzut) nadal najwyżej co ~0,5 s
-        if (useEngine() !== 'ppocr' || st.detect !== 'krawedzie') { if (Date.now() < st.nextCap) return; st.nextCap = Date.now() + 450; }   // jak dawniej: najwyżej co ~0,5 s
+        if (Date.now() < st.nextCap) return;
         st.busy = true;
+        const t0 = Date.now();
         try {
-            const eng = useEngine();
             let g;
             try { g = await grab(v); }
             catch (e) { st.fails++; setStatus('zrzut ekranu nieudany: ' + String(e.message || e).replace(/^screen:/, '')); if (st.fails > 8) stop('OCR zatrzymany — zrzut ekranu nie działa.'); return; }
             if (!g || !st.on) return;
             let cap;
-            try { cap = eng === 'ppocr' ? captureColor(g) : capture(g); } catch (e) { stop('Film chroniony przed odczytem obrazu (DRM) — przesuń ramkę poza obraz filmu (zrzut ekranu) albo OCR tu nie zadziała.'); return; }
-            if (eng === 'ppocr' && st.detect !== 'krawedzie') {
-                if (!changedColor(st.sig, cap.grid)) return;   // [AGENT-EXP] domyślnie dokładnie jak przed zmianami
-            } else if (eng === 'ppocr') {
-                // [AGENT-EXP] silnik pytamy, gdy zmieniły się KRAWĘDZIE liter. Sama zmiana jasności (tło) budzi OCR
-                // najwyżej co 1,5 s (litery w ramce) albo co 3 s (bez liter — kontrola, żeby nie zgubić bladych napisów).
-                const now = Date.now(), lumCh = changedColor(st.sig, cap.grid);
-                let ask;
-                if (!cap.text) { if (st.last) { st.last = ''; showText('', ''); zdLiveGone(); bigHide(); } ask = lumCh && now - st.askAt > 3000; }
-                else ask = changedColor(st.esig, cap.edge, OCR_EDGE_DIFF) || (lumCh && now - st.askAt > 1500);
-                if (!ask) { st.skipped++; return; }
-                st.esig = cap.edge; st.askAt = now; st.asked++;
-            } else {
-                if (cap.ratio < 0.0015 || cap.ratio > 0.35) { if (st.last) { st.last = ''; showText('', ''); zdLiveGone(); bigHide(); } st.sig = null; return; }
-                if (!changed(st.sig, cap.grid)) return;
+            try { cap = captureColor(g); }
+            catch (e) {   // film z obcego serwera: pikseli nie wolno czytać — zostaje zrzut ekranu (tylko główna ramka)
+                if (IS_TOP && !st.afScreen) { st.afScreen = true; return; }
+                stop('Strona nie pozwala czytać obrazu tego filmu.'); return;
             }
+            if (!g.screen && czarny(v)) {   // [AGENT-EXP] 2026-12-27: film chroniony (DRM) daje czarny obraz bez błędu — dawniej OCR „działał” i nic nie czytał
+                if (!st.czarnyOd) st.czarnyOd = t0;
+                if (t0 - st.czarnyOd > 15000) stop('Film chroniony przed odczytem obrazu (DRM) — OCR tu nie zadziała.');
+                return;
+            }
+            st.czarnyOd = 0;
+            if (!changedColor(st.sig, cap.grid)) return;
             st.sig = cap.grid;
-            const r = await send(eng === 'ppocr'
-                ? { action: 'OCR_TOOL_RECOGNIZE', engine: 'ppocr', model: ppModel(), image: cap.canvas.toDataURL('image/jpeg', 0.92), langs: langs() }
-                : { action: 'OCR_TOOL_RECOGNIZE', image: cap.canvas.toDataURL('image/png'), langs: langs() });
+            const r = await send({ action: 'OCR_TOOL_RECOGNIZE', engine: 'ppocr', model: ppModel(), image: cap.canvas.toDataURL('image/jpeg', 0.92), langs: st.lang });
             if (!st.on) return;
             if (!r || !r.ok) { st.fails++; setStatus('błąd silnika: ' + ((r && (r.error || r.status)) || 'brak odpowiedzi')); if (st.fails > 8) stop('OCR zatrzymany po błędach.'); return; }
-            st.fails = 0; setStatus('działa — ' + engineLabel() + (g.screen ? ' · zrzut ekranu' : '') + (eng === 'ppocr' && st.detect === 'krawedzie' ? ' · zapytań ' + st.asked + ', pominiętych klatek ' + st.skipped : '') + (st.auto ? st.afNote || '' : ''));   // [AGENT-EXP] licznik; 🎯 wynik auto-ramki
+            st.fails = 0; setStatus('działa — ' + engineLabel() + (g.screen ? ' · zrzut ekranu' : '') + (st.auto ? st.afNote || '' : ''));   // [AGENT-EXP] licznik; 🎯 wynik auto-ramki
             const txt = clean(r.lines);
-            if (!txt) { if (eng === 'ppocr' && st.last) { st.last = ''; showText('', ''); zdLiveGone(); bigHide(); } return; }
+            if (!txt) { if (st.last) { st.last = ''; showText('', ''); zdLiveGone(); bigHide(); } return; }
             st.quiet = 0;   // [AGENT-EXP] 🎯 jest tekst w ramce
             if (similar(txt, st.last)) return;
-            st.last = txt; showText(txt, '');
+            st.last = txt; st.y = Number.isFinite(r.y0) && !g.screen && inPicture(st.region) ? [st.region[1] + r.y0 * st.region[3], st.region[1] + r.y1 * st.region[3]] : null;   // gdzie na filmie stoi oryginał
+            showText(txt, '');
             sayZd(txt);   // [AGENT-EXP] całe zdania
-        } finally { st.busy = false; }
+        } finally { st.busy = false; st.nextCap = Date.now() + Math.max(450 - (Date.now() - t0), Math.min(1000, (Date.now() - t0) / 2)); }   // najwyżej 2/3 czasu na odczyt — film ma iść płynnie
     }
     function start() {
         if (st.on) return;
         if (!bigVideo()) { setStatus('Nie widzę filmu — włącz odtwarzanie.'); return; }
         st.on = true; st.fails = 0; st.sig = null; st.last = ''; lastSaid = '';
-        st.esig = null; st.askAt = 0; st.asked = 0; st.skipped = 0; st.nextCap = 0;   // [AGENT-EXP]
+        st.nextCap = 0; st.czarnyOd = 0;
         setStatus('uruchamiam silnik — ' + engineLabel() + '…'); ui();
         clearInterval(st.timer); st.timer = setInterval(tick, 250);   // [AGENT-EXP] było 500 ms
         st.quiet = 0; st.quietAt = 0; st.autoAt = 0; st.afNote = '';   // [AGENT-EXP] 🎯
@@ -625,7 +581,7 @@
     function buildBox() {
         const host = document.createElement('div');
         host.setAttribute('data-lektor-ocr', '');
-        host.style.cssText = 'all:initial;position:fixed;left:12px;bottom:12px;z-index:2147483646;';
+        host.style.cssText = 'all:initial;position:fixed;left:12px;top:12px;z-index:2147483646;';
         const root = host.attachShadow({ mode: 'closed' });
         root.innerHTML = '<style>.b{font:13px system-ui,sans-serif;color:#fff;background:rgba(20,10,28,.86);border:1px solid #a21caf;border-radius:8px;padding:6px 44px 6px 9px;max-width:46vw;box-shadow:0 2px 10px rgba(0,0,0,.4)}' +
             '.s{font-size:10px;color:#e9b5f5;margin-bottom:2px}.t{white-space:pre-wrap}.p{color:#ffee58;white-space:pre-wrap}.e{font-size:10px;color:#7dd3fc;white-space:pre-wrap}' +
@@ -643,7 +599,7 @@
         // [AGENT-EXP] 2026-10-17: przycisk 🏁 usunięty z okienka (odpalał się przypadkiem przy przeciąganiu / ✕) — wyścig tylko z menu CC
         ['mousedown', 'pointerdown', 'dblclick', 'click'].forEach((n) => host.addEventListener(n, (e) => e.stopPropagation()));
         box = host;
-        // [AGENT-EXP] (cz. 5) okienko da się przesunąć: chwyć za pasek stanu; dwuklik = domyślne miejsce (lewy dolny róg)
+        // [AGENT-EXP] (cz. 5) okienko da się przesunąć: chwyć za pasek stanu; dwuklik = domyślne miejsce (lewy górny róg)
         const bar = root.querySelector('.s');
         bar.style.cursor = 'move';
         bar.title = 'Przeciągnij, żeby przesunąć okienko OCR · dwuklik = domyślne miejsce';
@@ -667,7 +623,7 @@
     function placeBox() {
         if (!box) return;
         if (boxPos) { const q = clampBox(boxPos.x, boxPos.y); box.style.left = q.x + 'px'; box.style.top = q.y + 'px'; box.style.bottom = 'auto'; }
-        else { box.style.left = '12px'; box.style.top = 'auto'; box.style.bottom = '12px'; }
+        else { box.style.left = '12px'; box.style.top = '12px'; box.style.bottom = 'auto'; }   // [AGENT-EXP] 2026-12-27: lewy górny róg — w dolnym jest panel lektora
     }
     function saveBoxPos() {
         try {
@@ -716,7 +672,10 @@
         const fs = Math.round(Math.max(20, Math.min(96, r.height * (BIG_FONT[st.bigSize] || BIG_FONT.l))));
         big.style.left = Math.round(r.left + r.width * 0.04) + 'px';
         big.style.width = Math.round(r.width * 0.92) + 'px';
-        big.style.bottom = Math.round(Math.max(0, innerHeight - r.bottom) + r.height * 0.07) + 'px';
+        // [AGENT-EXP] 2026-12-27: tuż nad oryginalnym napisem (oryginał u góry filmu → pod nim), żeby go nie zasłaniać
+        const pb = videoBox(v), y = st.y;
+        if (y && y[0] < 0.25) { big.style.bottom = 'auto'; big.style.top = Math.round(pb.top + y[1] * pb.height + 6) + 'px'; }
+        else { big.style.top = 'auto'; big.style.bottom = Math.round(y ? innerHeight - (pb.top + y[0] * pb.height) + 6 : Math.max(0, innerHeight - r.bottom) + r.height * 0.07) + 'px'; }
         if (bigTxt) bigTxt.style.fontSize = fs + 'px';
         const t = mountTarget(); if (big.parentNode !== t) t.appendChild(big);
     }
@@ -740,12 +699,12 @@
     ['resize', 'fullscreenchange', 'scroll'].forEach((n) => window.addEventListener(n, () => bigPlace(), true));
 
     // ---------- [AGENT-EXP] tłumaczenie kwestii wg „Kto tłumaczy” ----------
-    const TR_CHOICES = [['lokalny', '💻 Lokalny (Translator Chrome, bez sieci)'], ['bing', '🌐 Bing'], ['google', '🌐 Google'], ['deepl', '🌐 DeepL'],
+    const TR_CHOICES = [['lokalny', '💻 Lokalny (Translator Chrome, bez sieci)'], ['bing', '🌐 Bing'], ['google', '🌐 Google'],
         ['skrypt', '⚙️ Silnik z ustawień (lokalny → Bing)'], ['strona', '📄 Tłumacz strony (Immersive / TWP)']];   // [AGENT-EXP] 2026-10-17
-    function trLabel() { return st.tr === 'lokalny' ? 'tylko lokalny' : st.tr === 'deepl' ? 'DeepL' : st.tr === 'google' ? 'Google' : st.tr === 'bing' ? 'Bing' : st.tr === 'strona' ? 'tłumacz strony' : 'silnik z ustawień'; }
-    function engName(e) { return ({ google: 'Google', bing: 'Bing', deepl: 'DeepL', ai: 'AI', gtab: 'Google (karta)', 'pamięć': 'pamięć tłumaczeń' })[e] || String(e || 'sieć'); }
+    function trLabel() { return st.tr === 'lokalny' ? 'tylko lokalny' : st.tr === 'google' ? 'Google' : st.tr === 'bing' ? 'Bing' : st.tr === 'strona' ? 'tłumacz strony' : 'silnik z ustawień'; }
+    function engName(e) { return ({ google: 'Google', bing: 'Bing', ai: 'AI', gtab: 'Google (karta)', 'pamięć': 'pamięć tłumaczeń' })[e] || String(e || 'sieć'); }
     function trNet(text) {
-        return send({ action: 'EXT_TR_LIVE', ocr: true, text, engine: (st.tr === 'google' || st.tr === 'bing' || st.tr === 'deepl') ? st.tr : undefined   /* [AGENT-EXP] + deepl */ })
+        return send({ action: 'EXT_TR_LIVE', ocr: true, text, engine: (st.tr === 'google' || st.tr === 'bing') ? st.tr : undefined })
             .then((r) => (r && r.ok && r.text ? { text: r.text, by: engName(r.engine) } : { error: (r && r.error) || 'brak odpowiedzi tłumacza' }));
     }
     // [AGENT-EXP] 2026-10-17: „Tłumaczy: tylko lokalny” — Translator Chrome w tej ramce (język z ustawienia OCR
@@ -765,16 +724,18 @@
         const lang = locLang(text);
         if (typeof Translator !== 'undefined' && Translator.create) {
             try {
-                if (!locTrs[lang]) {
-                    const av = await tmo(Translator.availability({ sourceLanguage: lang, targetLanguage: 'pl' }), 5000, 'Translator Chrome');
-                    if (av !== 'available') throw new Error(lang + '→pl: ' + (av === 'unavailable' ? 'nieobsługiwany' : 'pakiet niepobrany'));
-                    locTrs[lang] = tmo(Translator.create({ sourceLanguage: lang, targetLanguage: 'pl' }), 20000, 'Translator Chrome');
+                if (self.MLi18n && self.MLi18n.isTgt(lang)) return { text, by: 'bez tłumaczenia' };
+                const cel = TGT(), para = lang + '→' + cel;
+                if (!locTrs[para]) {
+                    const av = await tmo(Translator.availability({ sourceLanguage: lang, targetLanguage: cel }), 5000, 'Translator Chrome');
+                    if (av !== 'available') throw new Error(para + ': ' + (av === 'unavailable' ? 'nieobsługiwany' : 'pakiet niepobrany'));
+                    locTrs[para] = tmo(Translator.create({ sourceLanguage: lang, targetLanguage: cel }), 20000, 'Translator Chrome');
                 }
-                const tr = await locTrs[lang];
+                const tr = await locTrs[para];
                 const out = String(await tmo(tr.translate(text), 10000, 'Translator Chrome') || '').trim();
                 if (out) return { text: out, by: 'Translator Chrome (' + lang + ')' };
             } catch (e) {
-                delete locTrs[lang];
+                delete locTrs[lang + '→' + TGT()];
                 if (lang !== 'en') return { error: 'lokalny Translator: ' + String((e && e.message) || e).slice(0, 100) };
             }
         } else if (lang !== 'en') return { error: 'lokalny Translator niedostępny w tej ramce (umie tu tylko angielski)' };
@@ -877,144 +838,14 @@
         });
     }
 
-    // ---------- [AGENT-EXP] 🏁 WYŚCIG TŁUMACZY — czas dostarczenia polskiego napisu ----------
-    // Każdy tłumacz dostaje 8 NOWYCH linii (8 języków; liczby w zdaniach, żeby nic nie pochodziło z pamięci).
-    // Czas = od wysłania linii do gotowego polskiego tekstu (z drogą okienko → tło rozszerzenia → sieć).
-    const RACE_LINES = [
-        'The train leaves at {n} past nine, so hurry up.',
-        'She told me she saw {n} birds on the roof yesterday.',
-        'Wir treffen uns um {n} Uhr vor dem alten Bahnhof.',
-        'Necesito {n} minutos más para terminar este trabajo.',
-        'Il y avait {n} personnes dans la salle hier soir.',
-        '駅まで{n}分かかります。',
-        'У нас осталось {n} патронов, не больше.',
-        '我等了你{n}分钟。'
-    ];
-    let raceBusy = false;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    function raceLines(k) { const base = (Date.now() % 100000) + k * 100; return RACE_LINES.map((x, i) => x.replace('{n}', String(base + i))); }
-    function raceStats(ms) { const a = ms.slice().sort((x, y) => x - y); return a.length ? { med: Math.round(a[(a.length - 1) >> 1]), max: Math.round(a[a.length - 1]) } : null; }
-    async function raceNet(engine, lines, sink, upd) {
-        for (const q of lines) {
-            const t0 = performance.now();
-            const r = await send({ action: 'EXT_TR_RACE_ONE', engine, text: q });
-            sink.push(r && r.ok && r.text ? { ms: performance.now() - t0, text: r.text } : { err: (r && r.error) || 'brak odpowiedzi' });
-            upd(); await sleep(300);
-        }
-    }
     // Model Chrome bywa niegotowy i wtedy availability()/create() potrafią nie odpowiedzieć NIGDY — każde
-    // wywołanie ma limit czasu; po zawieszeniu ten wiersz kończy się błędem, a wyścig idzie dalej.
+    // wywołanie ma limit czasu.
     function tmo(p, ms, what) {
         return new Promise((res, rej) => {
             const tm = setTimeout(() => rej(Object.assign(new Error(what + ' nie odpowiada (' + Math.round(ms / 1000) + ' s)'), { hang: true })), ms);
             Promise.resolve(p).then((v) => { clearTimeout(tm); res(v); }, (e) => { clearTimeout(tm); rej(e); });
         });
-    }
-    async function raceLocal(lines, sink, upd) {
-        if (typeof Translator === 'undefined' || !Translator.create) { sink.push({ err: 'Translator Chrome niedostępny tutaj (Chrome 138+)' }); upd(); return; }
-        let det = null;
-        try { if (typeof LanguageDetector !== 'undefined' && LanguageDetector.create) det = await tmo(LanguageDetector.create(), 4000, 'Wykrywacz języka'); } catch (e) { det = null; }
-        const trs = {};
-        for (const q of lines) {
-            const t0 = performance.now(); let made = 0;
-            try {
-                let lang = 'en';
-                if (det) { const d = await tmo(det.detect(q), 3000, 'Wykrywacz języka'); if (d && d[0] && d[0].detectedLanguage && d[0].detectedLanguage !== 'und') lang = String(d[0].detectedLanguage).split('-')[0]; }
-                if (!trs[lang]) {   // tworzenie tłumacza (raz na język) nie wlicza się do czasu kwestii
-                    const tc = performance.now();
-                    const av = await tmo(Translator.availability({ sourceLanguage: lang, targetLanguage: 'pl' }), 5000, 'Translator Chrome');
-                    if (av !== 'available') throw new Error(lang + '→pl: ' + (av === 'unavailable' ? 'nieobsługiwany' : 'pakiet niepobrany'));
-                    trs[lang] = await tmo(Translator.create({ sourceLanguage: lang, targetLanguage: 'pl' }), 20000, 'Translator Chrome');
-                    made = performance.now() - tc;
-                }
-                const out = await tmo(trs[lang].translate(q), 10000, 'Translator Chrome');
-                sink.push({ ms: performance.now() - t0 - made, text: String(out || '').trim() });
-            } catch (e) {
-                sink.push({ err: String((e && e.message) || e).slice(0, 120) });
-                if (e && e.hang) { upd(); break; }   // zawieszony model — dalsze linie też by wisiały
-            }
-            upd(); await sleep(300);
-        }
-        Object.keys(trs).forEach((k) => { try { trs[k].destroy(); } catch (e) {} });
-    }
-    async function racePage(lines, sink, upd) {
-        let misses = 0;
-        try {
-            for (const q of lines) {
-                const r = await bridgeTranslate(q, 5000);
-                if (r && r.text) { sink.push({ ms: r.ms, text: r.text + '  [' + r.by + ']' }); misses = 0; }
-                else {
-                    sink.push({ err: 'brak tłumaczenia w 5 s' });
-                    if (++misses >= 2) { sink.push({ err: 'tłumacz strony nie odpowiada — włącz na tej stronie „Przetłumacz stronę” w Immersive Translate / TWP' }); upd(); break; }
-                }
-                upd(); await sleep(300);
-            }
-        } finally { if (!(st.on && st.tr === 'strona')) bridgeHide(); }
-    }
-    let raceHost = null, raceRoot = null;
-    function raceShow(rows, done) {
-        if (!raceHost) {
-            raceHost = document.createElement('div');
-            raceHost.setAttribute('data-lektor-ocr', 'wyscig');
-            raceHost.style.cssText = 'all:initial;position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:2147483647;';
-            raceRoot = raceHost.attachShadow({ mode: 'closed' });
-            try { if (self.MLi18n) MLi18n.watch(raceRoot); } catch (e) {}   // [AGENT-EXP] 2026-10-21: język interfejsu (PL / EN)
-            ['mousedown', 'pointerdown', 'click', 'dblclick'].forEach((n) => raceHost.addEventListener(n, (e) => e.stopPropagation()));
-        }
-        const t = mountTarget(); if (raceHost.parentNode !== t) t.appendChild(raceHost);
-        const mk = (tag, css, txt) => { const e = document.createElement(tag); if (css) e.style.cssText = css; if (txt != null) e.textContent = txt; return e; };
-        raceRoot.textContent = '';
-        const box2 = raceRoot.appendChild(mk('div', 'width:min(760px,94vw);max-height:80vh;overflow:auto;background:rgba(17,17,17,.97);border:1px solid #a21caf;border-radius:8px;padding:10px 12px;font:12px system-ui,sans-serif;color:#fff;box-shadow:0 4px 18px rgba(0,0,0,.5);box-sizing:border-box;'));
-        const head = box2.appendChild(mk('div', 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;'));
-        head.appendChild(mk('strong', 'color:#e9b5f5;font-size:13px;', done ? '🏁 Wyścig tłumaczy — wyniki' : '🏁 Wyścig tłumaczy — trwa…'));
-        const x = head.appendChild(mk('button', 'background:#111;color:#f66;border:1px solid #f66;cursor:pointer;font:11px sans-serif;padding:1px 6px;border-radius:3px;', '✕'));
-        x.addEventListener('click', () => { if (raceHost.parentNode) raceHost.parentNode.removeChild(raceHost); });
-        const stats = rows.map((r) => raceStats(r.res.filter((v) => v.ms != null).map((v) => v.ms)));
-        let best = -1;
-        rows.forEach((r, i) => { const ok = r.res.filter((v) => v.ms != null).length; if (stats[i] && ok >= r.total / 2 && (best < 0 || stats[i].med < stats[best].med)) best = i; });
-        const tb = box2.appendChild(mk('table', 'width:100%;border-collapse:collapse;'));
-        const th = tb.appendChild(mk('tr'));
-        ['Tłumacz', 'OK', 'Mediana', 'Najwolniej', 'Przykład / błąd'].forEach((s) => th.appendChild(mk('th', 'text-align:left;border-bottom:1px solid #555;padding:3px 6px;color:#aaa;font-weight:normal;', s)));
-        rows.forEach((r, i) => {
-            const ok = r.res.filter((v) => v.ms != null);
-            const err = (r.res.filter((v) => v.err).pop() || {}).err || '';
-            const tr = tb.appendChild(mk('tr', i === best && done ? 'background:rgba(34,197,94,.18);' : ''));
-            const td = (s, css) => tr.appendChild(mk('td', 'padding:3px 6px;border-bottom:1px solid #333;vertical-align:top;' + (css || ''), s));
-            td((i === best && done ? '🥇 ' : '') + r.name);
-            td(r.state === 'czeka' ? '—' : ok.length + '/' + r.total + (r.state === 'trwa' ? ' …' : ''));
-            td(stats[i] ? stats[i].med + ' ms' : '—', 'font-weight:bold;');
-            td(stats[i] ? stats[i].max + ' ms' : '—');
-            td(ok.length ? ok[ok.length - 1].text + (err ? '  ⚠️ ' + err : '') : (err || (r.state === 'trwa' ? '…' : '')), 'color:' + (ok.length ? '#ddd' : '#f99') + ';');
-        });
-        box2.appendChild(mk('div', 'margin-top:8px;color:#aaa;line-height:1.4;',
-            'Czas = od wysłania linii do gotowego polskiego tekstu (mediana z 8 linii w 8 językach). Przy tłumaczu strony doliczyć +300 ms '
-            + '(OCR czeka, aż skończy wpisywać). Tłumacz strony mierzy się tylko z włączonym „Przetłumacz stronę” w Immersive Translate / TWP.'));
-        if (rows.hid) box2.appendChild(mk('div', 'margin-top:6px;color:#fca5a5;line-height:1.4;',
-            '⚠️ Karta była w tle — Chrome spowalnia wtedy liczniki czasu i tłumacza strony, więc czasy są zawyżone. Uruchom wyścig przy widocznej karcie.'));
-    }
-    async function race() {
-        if (raceBusy) return;
-        raceBusy = true;
-        const C = [
-            ['Translator Chrome (lokalny)', (l, k, u) => raceLocal(l, k, u)],
-            ['Google — bezpośrednio (gtx)', (l, k, u) => raceNet('google', l, k, u)],
-            ['Bing (Microsoft)', (l, k, u) => raceNet('bing', l, k, u)],
-            ['DeepL (bez klucza)', (l, k, u) => raceNet('deepl', l, k, u)],
-            ['Tłumacz strony (Immersive / TWP)', (l, k, u) => racePage(l, k, u)]
-        ];
-        const rows = C.map((c) => ({ name: c[0], res: [], total: RACE_LINES.length, state: 'czeka' }));
-        rows.hid = document.visibilityState !== 'visible';
-        const onVis = () => { if (document.visibilityState !== 'visible') rows.hid = true; };
-        document.addEventListener('visibilitychange', onVis);
-        try {
-            for (let i = 0; i < C.length; i++) {
-                rows[i].state = 'trwa'; raceShow(rows, false);
-                try { await C[i][1](raceLines(i + 1), rows[i].res, () => raceShow(rows, false)); }
-                catch (e) { rows[i].res.push({ err: String((e && e.message) || e) }); }
-                rows[i].state = 'koniec';
-            }
-            raceShow(rows, true);
-        } finally { raceBusy = false; document.removeEventListener('visibilitychange', onVis); }
     }
     function ui() { showBox(st.on); setStatus(st.status); }
     document.addEventListener('fullscreenchange', () => { if (st.on) showBox(true); });
@@ -1104,7 +935,6 @@
         else if (msg.cmd === 'start') start();
         else if (msg.cmd === 'stop') stop();
         else if (msg.cmd === 'frame') frameEdit();
-        else if (msg.cmd === 'race') race();   // [AGENT-EXP] 🏁 z menu CC
         sendResponse({ ok: true, on: st.on, langs: langs(), status: st.status });
         return true;
     });

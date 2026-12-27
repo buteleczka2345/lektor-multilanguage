@@ -9,7 +9,11 @@
     if (window.__LektorSched) return;
 
     var CPS = 14;   // znaki na sekundę polskiej mowy przy tempie 1 (szacunek długości kwestii)
-    function estSpeechMs(text) { return String(text || '').length / CPS * 1000; }
+    // [AGENT-EXP] 2026-12-27: chiński, japoński, koreański — ok. 6 znaków na sekundę (przy 14 zdanie przerwane pauzą uchodziło za skończone)
+    function estSpeechMs(text) {
+        var t = String(text || ''), szer = (t.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g) || []).length;
+        return ((t.length - szer) / CPS + szer / 6) * 1000;
+    }
 
     // Okno kwestii (ms czasu rzeczywistego): do początku następnej, najwyżej 2 s po jej końcu (polski bywa dłuższy od
     // oryginału), nie krócej niż koniec samej kwestii; dzielone przez tempo filmu (1,5× = mniej czasu).
@@ -39,14 +43,66 @@
         });
     } catch (e) {}
     function visibleOrBg() { return document.visibilityState === 'visible' || readBg; }
+    // [AGENT-EXP] 2026-12-27: „Wyciszaj kartę w tle” ucina mowę od razu na każdej stronie (Netflix kończył zdanie i zaległą kolejkę)
+    document.addEventListener('visibilitychange', function () { if (!visibleOrBg()) { send({ action: 'TTS_CLEAR_BUFFER' }); resumeFilm(); } });
+    // [AGENT-EXP] 2026-12-27: ⏸ „Pauzuj film razem z lektorem” na każdej stronie (dawniej kod tylko w youtube_content): film staje, gdy
+    // zdanie idzie do lektora (pauseFor), i rusza po końcu mowy. Skrypty stron pytają paused() — taka pauza nie ucisza lektora.
+    var pauzuj = false, stoi = null, ruszany = null, naszPlay = false, mowi = false, pauzaT = 0;   // stoi: film zatrzymany przez lektora
+    try {
+        chrome.storage.local.get('pauseVideoWithLektor', function (r) { pauzuj = !!(r && r.pauseVideoWithLektor); });
+        chrome.storage.onChanged.addListener(function (ch, a) {
+            if (a !== 'local') return;
+            if (ch.pauseVideoWithLektor) pauzuj = !!ch.pauseVideoWithLektor.newValue;
+            if ((ch.pauseVideoWithLektor && !pauzuj) || (ch.enabled && ch.enabled.newValue === false)) resumeFilm();
+        });
+        chrome.runtime.onMessage.addListener(function (msg) {
+            if (!msg || !stoi) return;
+            // koniec POPRZEDNIEGO zdania nie puszcza filmu, zanim to nowe się odezwie
+            if (msg.action === 'TTS_SPEAK') { mowi = true; clearTimeout(pauzaT); pauzaT = setTimeout(resumeFilm, 60000); }
+            else if (msg.action === 'TTS_QUEUE_IDLE' && mowi) resumeFilm();
+        });
+    } catch (e) {}
+    function pauseFor(v) {
+        if (!pauzuj || !v || v.paused || stoi) return;
+        stoi = v; mowi = false;
+        clearTimeout(pauzaT);
+        pauzaT = setTimeout(resumeFilm, 15000);   // głos się nie odezwał — film nie może stać bez końca
+        try { v.pause(); } catch (e) {}
+    }
+    function resumeFilm() {
+        var v = stoi;
+        if (!v) return;
+        stoi = null;
+        clearTimeout(pauzaT);
+        if (!v.paused || !v.isConnected) return;
+        ruszany = v;
+        try { var pr = v.play(); if (pr && pr.catch) pr.catch(function () { ruszany = null; }); } catch (e) { ruszany = null; }
+    }
+    ['play', 'seeked', 'ended', 'emptied'].forEach(function (typ) {
+        document.addEventListener(typ, function (e) {
+            var v = e.target;
+            if (!v || v.tagName !== 'VIDEO') return;
+            if (typ === 'play') {
+                naszPlay = v === ruszany;
+                if (naszPlay) ruszany = null;
+                else if (v === stoi) { stoi = null; clearTimeout(pauzaT); }   // ▶ użytkownika — od teraz on rządzi pauzą
+            } else if (typ === 'seeked') { if (v === stoi) resumeFilm(); return; }
+            // „Czytaj zawsze do końca”: film ruszył albo się skończył → zaległe zdania; wczytano inny film → przepadają
+            if (readToEndOn()) send({ action: 'TTS_RESUME', drop: typ === 'emptied' });
+        }, true);
+    });
     // Czytamy tylko, gdy film gra na widocznej karcie (w tle i w pauzie — wyłącznie nagrywanie do przodu).
     function canPlay(video) { return !!video && !video.paused && visibleOrBg(); }
 
-    function send(cfg, msg) {
+    function send(msg, cb) {
         try {
-            if (cfg.send) cfg.send(msg);
-            else chrome.runtime.sendMessage(msg, function () { void chrome.runtime.lastError; });
-        } catch (e) {}
+            chrome.runtime.sendMessage(msg, function (r) {
+                void chrome.runtime.lastError;
+                // zdanie nie zabrzmi (błąd głosu, cenzor, inna karta) → film rusza od razu
+                if (msg.action === 'TTS_PLAY' && stoi && !mowi && !(r && /play/.test(r.status))) resumeFilm();
+                if (cb) cb(r);
+            });
+        } catch (e) { resumeFilm(); }
     }
     function withExtra(msg, extra) {
         if (extra) for (var k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) msg[k] = extra[k];
@@ -59,7 +115,7 @@
     //   preloaded / played: Set, keyOf(c, i) → klucz w zbiorach (domyślnie c.id), idOf(c, i) → id dla lektora (domyślnie c.id),
     //   ready(c, i) → czy kwestia ma tekst (domyślnie !!c.text), allowPreload(c, i, startT), onPreload(c, i, startT),
     //   onPlay(c, i) → false = nie czytaj (blokada; kwestia zostaje oznaczona jako przeczytana), afterPlay(c, i),
-    //   extra (pola dopisywane do każdej wiadomości, np. platform), send(msg).
+    //   extra (pola dopisywane do każdej wiadomości, np. platform), video (film do zatrzymania na czas mowy, patrz pauseFor).
     // Zwraca, ile zostało z budżetu nagrywania.
     // [AGENT-EXP] 2026-12-18: dokument lektora wstał od nowa (Chrome go zamknął, restart) — jego pamięć nagrań jest pusta,
     // a zbiory 'preloaded' skryptów dalej mówiły „już zlecone”, więc zapas stał na 0:00. Każdy zbiór czyścimy raz
@@ -92,13 +148,14 @@
                 cfg.preloaded.add(key);
                 if (cfg.onPreload) cfg.onPreload(c, i, st);
                 // slotMs: okno kwestii od jej początku — offscreen ocenia, czy zdanie się zmieści (✂ skracanie)
-                send(cfg, withExtra({ action: 'TTS_PRELOAD', id: id, text: c.text, startMs: st, endMs: en, nowMs: now,
+                send(withExtra({ action: 'TTS_PRELOAD', id: id, text: c.text, startMs: st, endMs: en, nowMs: now,
                     slotMs: slotMs(list, i, st, off, rate) }, cfg.extra));
             }
             if (cfg.canPlay && !cfg.played.has(key) && now >= st - pre && now < en) {
                 cfg.played.add(key);
                 if (cfg.onPlay && cfg.onPlay(c, i) === false) continue;
-                send(cfg, withExtra({ action: 'TTS_PLAY', id: id, text: c.text, durationMs: c.endMs - c.startMs,
+                pauseFor(cfg.video);
+                send(withExtra({ action: 'TTS_PLAY', id: id, text: c.text, durationMs: c.endMs - c.startMs,
                     startMs: st, endMs: en, rate: rate, slotMs: slotMs(list, i, now, off, rate) }, cfg.extra));
                 if (cfg.afterPlay) cfg.afterPlay(c, i);
             }
@@ -241,8 +298,30 @@
     // (np. przy 50%), ta połowa zostawała „pierwotną głośnością” i film po każdym zdaniu wracał coraz ciszej.
     function volTarget(v) { var run = v && fades && fades.get(v); return run ? run.to : null; }
 
+    // [AGENT-EXP] 2026-12-27: który <video> to film. Prime ma na stronie filmu dwa: zwiastun (pierwszy) i odtwarzacz w #dv-web-player —
+    // zwiastunu nie bierzemy nigdy (null = odtwarzacza jeszcze nie ma). Gdzie indziej: wczytany, potem grający, potem najdłuższy;
+    // przy remisie zostaje dotychczasowy (cur). Kopia dla świata MAIN: cenzor_main.js — zmieniaj obie.
+    function wybierzFilm(prime, cur) {
+        var pl = prime && document.querySelector('#dv-web-player');
+        var all = Array.prototype.slice.call((pl || document).querySelectorAll(prime && !pl ? 'video:not(#main video)' : 'video'));
+        var ok = all.filter(function (v) { return v.readyState > 0; });
+        if (!ok.length) return all.indexOf(cur) >= 0 ? cur : all[0] || null;
+        if (ok.length === 1) return ok[0];
+        var area = ok.map(function (v) { var r = v.getBoundingClientRect(); return r.width * r.height; }), max = Math.max.apply(null, area);
+        return ok.filter(function (v, i) { return area[i] * 4 >= max; })   // miniatury z podglądem to nie film
+            .reduce(function (a, b) {
+                if (a.paused !== b.paused) return a.paused ? b : a;
+                var d = (b.duration || 0) - (a.duration || 0);
+                return d > 0 || (!(d < 0) && b === cur) ? b : a;
+            });
+    }
+    var IS_PRIME = /(^|\.)(primevideo|amazon)\.com$/.test(location.hostname);
+    function film(cur) { return wybierzFilm(IS_PRIME, cur); }
+
     window.__LektorSched = {
+        film: film,
         CPS: CPS, estSpeechMs: estSpeechMs, slotMs: slotMs, budgetFor: budgetFor, canPlay: canPlay, visibleOrBg: visibleOrBg, tick: tick,
+        send: send, pauseFor: pauseFor, resumeFilm: resumeFilm, paused: function (v) { return !!v && v === stoi; }, ownPlay: function () { return naszPlay; },
         rearmAfterPause: rearmAfterPause, readToEndOn: readToEndOn, setSource: setSource, getSource: getSource,
         duckAllowed: duckAllowed, onDuck: onDuck, setVol: setVol, volTarget: volTarget, duckWhileOn: function () { return duckWhile; }
     };

@@ -55,10 +55,15 @@ if (!('__lektorBufPauza' in window)) {
         chrome.storage.onChanged.addListener(function (ch, area) { if (area === 'local' && ch.extTrJoinSentences) zdOn = ch.extTrJoinSentences.newValue !== false; });
     } catch (e) {}
     function zdPlain(t) { return String(t || '').replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').trim(); }
-    function zdEnds(t) { return /[.!?…。！？♪\])]["'”’»]*$/.test(zdPlain(t)); }
+    // [AGENT-EXP] 2026-12-27: koniec zdania w każdym piśmie (arabskie ؟, hindi ।, ormiańskie ։, greckie ;, 」 po znaku). Japoński, koreański, chiński, tajski itd.
+    // zwykle nie mają kropek, więc tam linijka jest całym zdaniem, chyba że kończy się przecinkiem albo partykułą, po której zdanie idzie dalej.
+    var ZD_KONIEC = /([.!?…。．！？｡♪\])）】］؟۔।॥։።။។\u037e]|\p{Script=Greek};)["'”’»」』】）]*$/u;
+    var ZD_BEZ_KROPEK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]["'”’»」』】）]*$/u;
+    var ZD_DALEJ = /(て|で|に|を|が|は|と|も|へ|や|から|まで|より|けど|けれど|ので|のに|たら|なら)$|(?<=[가-힣])(은|는|을|를|이|가|에|에서|의|와|과|도|로|고|서|면|지만|는데|니까)$/;
+    function zdEnds(t) { t = zdPlain(t); return ZD_KONIEC.test(t) || (ZD_BEZ_KROPEK.test(t) && !ZD_DALEJ.test(t)); }
     function zdEllipsis(t) { return /(\.\.\.|…)["'”’»]*$/.test(zdPlain(t)); }
     // nowa osoba („- Hi.”) albo dźwięk / muzyka („[wzdycha]”, „♪”) — od tego nie zaczyna się dalszy ciąg zdania
-    function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪]/.test(zdPlain(t)); }
+    function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪（【「『]/.test(zdPlain(t)); }
     // Czy „next” to dalszy ciąg zdania „cur” (gapMs = przerwa między nimi).
     function zdContinues(cur, next, gapMs) {
         var c = zdPlain(cur), n = zdPlain(next);
@@ -202,8 +207,7 @@ if (!('__lektorBufPauza' in window)) {
     function opt(k, dflt) {
         try { var v = window.__LivedubOpts && window.__LivedubOpts.get(k); return v === undefined ? dflt : v; } catch (e) { return dflt; }
     }
-    var optPolishVideo = false, optPolishVideoId = '';   // wynik z bridge'a: film po polsku
-    var lektorPausedVideo = false, lektorSelfPlay = false;
+    var optPolishVideo = false, optPolishDub = false, optPolishVideoId = '', optPolishAt = 0;   // wynik z bridge'a: film mówi w języku lektora / to dubbing
     function optAsleepNow() { try { return !!(window.__LivedubOpts && window.__LivedubOpts.asleep()); } catch (e) { return false; } }
     function optApplyAsleep() {            // białe/czarne listy domen: na "uśpionej" domenie lektor milczy
         try { if (optAsleepNow() && enabled) { enabled = false; stopSpeechSilently(); } } catch (e) {}
@@ -215,35 +219,14 @@ if (!('__lektorBufPauza' in window)) {
     // [FIX 2026-11-02] 📋 lista domen zmieniona na otwartej karcie: uśpij lektora (bez obserwatora, pobierania i tłumaczenia
     // napisów — strona poza listą nie zużywa procesora) albo obudź go ze stanem z popupu (dawniej zostawał wyłączony do odświeżenia).
     try { if (window.__LivedubOpts && window.__LivedubOpts.onSleep) window.__LivedubOpts.onSleep(function (a) {
-        if (a) { applyEnabled(false); try { autoCancel(); } catch (e) {} return; }
+        if (a) { applyEnabled(false); try { autoCancel(); } catch (e) {} ttVideoId = ''; autoFailVid = ''; optPolishVideoId = ''; return; }
         chrome.storage.local.get('enabled', function (r) { applyEnabled(!r || r.enabled === undefined ? true : !!r.enabled); ttMaybeReload(); });
     }); } catch (e) {}
-    // Pauza filmu razem z lektorem: pauza na czas kwestii, wznowienie po TTS_QUEUE_IDLE.
-    function optPauseForLektor() {
-        if (IS_EMBED || !opt('pauseVideoWithLektor', false)) return;
-        var v = getVideo();
-        if (!v || v.paused || lektorPausedVideo) return;
-        lektorPausedVideo = true;
-        try { v.pause(); } catch (e) {}
-    }
-    function optResumeAfterLektor() {
-        if (!lektorPausedVideo) return;
-        lektorPausedVideo = false;
-        var v = getVideo();
-        if (!v) return;
-        lektorSelfPlay = true;
-        try { var pr = v.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
-    }
-    chrome.runtime.onMessage.addListener(function (msg) {
-        if (msg && msg.action === 'TTS_QUEUE_IDLE') optResumeAfterLektor();
-    });
     var spokenWords = 0, spokenCues = 0;
     var recentSpoken = [];
     var fileSubs = [], fileTimer = null, fileLookahead = 180000;
     var filePreloaded = new Set(), filePlayed = new Set();
     var observer = null, pollTimer = null;
-    var bc = null;
-    try { bc = new BroadcastChannel('livedub-youtube'); } catch (e) { bc = null; }
     var tabFocused = document.hasFocus() || document.visibilityState === 'visible';
 
     // --- Offset napisów (tylko kanał GŁÓWNY na stronie głównej; EMBED/HOVER nie stosują) ---
@@ -328,7 +311,7 @@ if (!('__lektorBufPauza' in window)) {
     function applyEnabled(v) {
         enabled = !!v; optApplyAsleep(); initZeroLagObserver();
         if (enabled) { lastSubtitle = ''; lastMainSubtitle = ''; lastHoverSubtitle = ''; if (document.visibilityState === 'visible' && !IS_EMBED) applyDuck(); }
-        else { stopSpeechSilently(); if (opt('extTrStopWithLektor', false)) { try { autoCancel(); } catch (e) {} } }   // [AGENT-EXP] opcja: zatrzymaj też tłumaczenie razem z lektorem
+        else stopSpeechSilently();
     }
     chrome.storage.onChanged.addListener(function (changes, area) {
         if (area !== 'local') return;
@@ -354,9 +337,9 @@ if (!('__lektorBufPauza' in window)) {
         video = document.querySelector('video.html5-main-video') || document.querySelector('video');
         if (video) {
             video.addEventListener('seeked', function () { ttResync = true; ttSpoken.length = 0; playingIds.clear(); try { filePlayed.clear(); } catch (e) {} stopSpeechSilently('seek'); });   // [AGENT-EXP] cofnięcie → plik czytany jeszcze raz; 2026-10-28 'seek' = bez podgłaśniania
-            video.addEventListener('pause', function () { if (lektorPausedVideo) return; filePausedAt = video.currentTime * 1000; if (!opt('readToEnd', false)) ttSpoken.length = 0; stopSpeechSilently('pause'); });   // [FIX 2026-11-02] filePausedAt   // [AGENT-EXP] 2026-10-26: przerwane zdanie po wznowieniu czytane od nowa // OPTIONS-PAGE: pauza od lektora nie kasuje bufora; [AGENT-EXP] 2026-10-22 'pause' → przy „Czytaj zawsze do końca” lektor dokańcza zdanie
+            video.addEventListener('pause', function () { if (window.__LektorSched.paused(video)) return; filePausedAt = video.currentTime * 1000; if (!opt('readToEnd', false)) ttSpoken.length = 0; stopSpeechSilently('pause'); });   // [FIX 2026-11-02] filePausedAt   // [AGENT-EXP] 2026-10-26: przerwane zdanie po wznowieniu czytane od nowa // OPTIONS-PAGE: pauza od lektora nie kasuje bufora; [AGENT-EXP] 2026-10-22 'pause' → przy „Czytaj zawsze do końca” lektor dokańcza zdanie
             video.addEventListener('play', function () {
-                if (lektorSelfPlay) { lektorSelfPlay = false; return; }
+                if (window.__LektorSched.ownPlay()) return;   // film ruszył sam po zdaniu lektora
                 ttResync = true;
                 // [FIX 2026-11-02] plik napisów: kwestia przerwana pauzą — od początku (oś czasu robi to przez ttResync)
                 var at = filePausedAt; filePausedAt = -1;
@@ -465,9 +448,9 @@ if (!('__lektorBufPauza' in window)) {
         try { vRec = (source === 'hover') ? document.querySelector(HOVER_VIDEO_SEL) : getVideo(); } catch (e) {}
         var id = (source === 'hover' ? 'imt_h_' : (IS_EMBED ? 'em_' : 'imt_')) + Date.now() + '_' + text.length;
         if (source !== 'hover' && vRec) { var vMs = vRec.currentTime * 1000 - getOff(); ttSpokenAdd(vMs - 1500, vMs); }   // [AGENT-EXP] 2026-10-26: potem oś czasu nie czyta tego drugi raz
-        optPauseForLektor(); // OPTIONS-PAGE
+        if (!IS_EMBED) window.__LektorSched.pauseFor(getVideo());
         liveSrc(source === 'hover' ? 'na żywo: podgląd miniatury (Immersive Translate)' : (IS_EMBED ? 'na żywo: podgląd Hover' : 'na żywo: Immersive Translate'));
-        chrome.runtime.sendMessage({
+        window.__LektorSched.send({
             action: 'TTS_PLAY', id: id, text: text, durationMs: 0,
             videoTimeMs: vRec ? Math.round(vRec.currentTime * 1000) : 0
         });
@@ -489,6 +472,7 @@ if (!('__lektorBufPauza' in window)) {
     function stopSpeechSilently(reason) {   // [AGENT-EXP] 2026-10-22: reason 'pause' = pauza filmu (offscreen może dokończyć zdanie)
         // [AGENT-EXP] 2026-10-18: try/catch + .catch — po przeładowaniu rozszerzenia (stara karta) błąd szedł do chrome://extensions
         if (engine === 'offline') { try { chrome.runtime.sendMessage({ action: 'TTS_CLEAR_BUFFER', reason: reason || '' }).catch(() => {}); } catch (e) {} }
+        if (reason !== 'pause') window.__LektorSched.resumeFilm();   // [AGENT-EXP] 2026-12-27: film czekał na zdanie, które właśnie ucięliśmy
         // [AGENT-EXP] 2026-10-17: po pauzie / przewinięciu zleć preload jeszcze raz (gotowe nagrania lektor odda
         // od razu z pamięci / dysku) — wcześniej kwestie zostawały „zleconymi”, a ich dźwięk przepadał
         try { ttPreloaded.clear(); filePreloaded.clear(); } catch (e) {}
@@ -728,39 +712,13 @@ if (!('__lektorBufPauza' in window)) {
         return { main: main, hover: hover };
     }
 
-    // Auto-wyłącz: natywna polska ścieżka audio → nie dublujemy (tylko strona główna).
-    // ENERGIA: wynik sprawdzania menu cache'owany na 2 s (wcześniej: wszystkie przyciski strony co 50 ms).
-    var polishTrackCache = false, polishTrackAt = 0;
-    function detectPolishAudioTrack() {
-        var now = Date.now();
-        if (now - polishTrackAt < 2000) return polishTrackCache;
-        polishTrackAt = now;
-        polishTrackCache = detectPolishAudioTrackNow();
-        return polishTrackCache;
-    }
-    // [AGENT-EXP] 2026-10-27: wspólny warunek „film po polsku” (ścieżka audio lub kanał) — dla skanu i dla ściszania
+    // [AGENT-EXP] 2026-10-27: wspólny warunek „film w języku lektora” (dubbing albo oryginał) — dla skanu i dla ściszania
+    // [AGENT-EXP] 2026-12-26: 🌍 język lektora (assets/i18n.js)
+    function TGT() { return self.MLi18n && self.MLi18n.tgt ? self.MLi18n.tgt() : 'pl'; }
+    function isTgt(l) { return self.MLi18n && self.MLi18n.isTgt ? self.MLi18n.isTgt(l) : /^pl/i.test(String(l || '')); }
     function isPolishVideo() {
-        return (opt('detectYTPolish', true) && detectPolishAudioTrack()) || (opt('detectYTPolishChannel', true) && optPolishVideo);
+        return optPolishVideo && opt(optPolishDub ? 'detectYTPolish' : 'detectYTPolishChannel', true);
     }
-    function detectPolishAudioTrackNow() {
-        var v = getVideo();
-        if (v && v.audioTracks && v.audioTracks.length) {
-            for (var i = 0; i < v.audioTracks.length; i++) {
-                var t = v.audioTracks[i], lbl = (t.label || '') + ' ' + (t.language || '');
-                if (/polski|^pl|pl-PL/i.test(lbl) && t.enabled) return true;
-            }
-        }
-        try {
-            var rows = document.querySelectorAll('yt-formatted-string, ytmenuitemviewmodel, button');
-            for (var i = 0; i < rows.length; i++) {
-                if (!/selected|active/i.test(rows[i].className || '')) continue; // tanie sprawdzenie najpierw
-                var txt = rows[i].textContent || '';
-                if (/polski/i.test(txt)) return true;
-            }
-        } catch (e) {}
-        return false;
-    }
-
     // === HOVER: planowanie kwestii podglądu (debounce + min-odstęp + test życia preview) ===
     function scheduleHoverEmit(text) {
         clearTimeout(hoverDebounceTimer);
@@ -890,19 +848,15 @@ if (!('__lektorBufPauza' in window)) {
         }
     });
 
-    // --- Focus / cross-tab audio-focus ---
-    function onFocus() { tabFocused = true; if (bc) bc.postMessage({ cmd: 'active' }); if (enabled && !IS_EMBED) applyDuck(); }
-    function onBlur() { tabFocused = false; if (bc) bc.postMessage({ cmd: 'inactive' }); }
+    // --- Focus („Tylko jedna karta naraz” pilnuje background.js: jednaKarta) ---
+    function onFocus() { tabFocused = true; if (enabled && !IS_EMBED) applyDuck(); }
+    function onBlur() { tabFocused = false; }
     window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible') { tabFocused = true; if (enabled && !IS_EMBED) applyDuck(); }
         else { tabFocused = false; if (opt('autoMuteHidden', true)) stopSpeechSilently(); } // OPTIONS-PAGE
     });
-    if (bc) bc.onmessage = function (ev) {
-        var d = ev.data || {};
-        if (d.cmd === 'active' && !tabFocused && opt('singleTabMode', true)) stopSpeechSilently(); // OPTIONS-PAGE
-    };
 
     // === EMBED: strona GLOWNA przyjmuje prosbe ramki podgladu o ducking ===
     // Ramka Hover idzie przez blank.org (top -> blank.org -> /embed), wiec postMessage
@@ -1196,7 +1150,7 @@ if (!('__lektorBufPauza' in window)) {
     function fileApply(f) {
         if (IS_EMBED) return;
         if (f && Array.isArray(f.cues) && f.cues.length) {
-            fileSrcName = /^🌐/.test(String(f.name || '')) ? 'bazy napisów: ' + String(f.name).replace(/^🌐\s*/, '') : 'plik napisów: ' + String(f.name || 'bez nazwy');
+            fileSrcName = /^🌐/.test(String(f.name || '')) ? 'bazy napisów: „' + String(f.name).replace(/^🌐\s*/, '') + '”' : f.name ? 'plik napisów: „' + f.name + '”' : 'plik napisów';
             fileSubs = f.cues.map(function (c, i) {
                 var t = cleanTranslationJunk(c.text);
                 if (!t || isBlockedPhrase(t)) return null;
@@ -1224,7 +1178,7 @@ if (!('__lektorBufPauza' in window)) {
             if (fileSrcSent !== fileSrcName + fileSubs.length) { fileSrcSent = fileSrcName + fileSubs.length; S.setSource(fileSrcName, fileSubs.length); }
             S.tick({
                 list: fileSubs, nowMs: v.currentTime * 1000, off: getOff(), rate: v.playbackRate || 1, lookaheadMs: fileLookahead,
-                budget: S.budgetFor(v), canPlay: S.canPlay(v), preloaded: filePreloaded, played: filePlayed,
+                budget: S.budgetFor(v), canPlay: S.canPlay(v), preloaded: filePreloaded, played: filePlayed, video: v,
                 onPlay: function (sub) {
                     pushSpoken(sub.text);
                     var w = String(sub.text || '').trim().split(/\s+/).filter(Boolean).length;
@@ -1234,6 +1188,10 @@ if (!('__lektorBufPauza' in window)) {
                     if (recentSpoken.length > 5) recentSpoken.shift();
                     applyDuck();
                     if (isBlockedPhrase(sub.text)) return false;
+                    if (window.__LivedubPanel) {   // [AGENT-EXP] 2026-12-27: jak niżej przy napisach YouTube — dawniej plik nie trafiał do panelu
+                        if (window.__LivedubPanel.isBlocked(sub.text)) { window.__LivedubPanel.log(sub.text, 'blocked'); return false; }
+                        window.__LivedubPanel.log(sub.text, 'spoken');
+                    }
                 }
             });
         }, 50);
@@ -1329,7 +1287,7 @@ if (!('__lektorBufPauza' in window)) {
 
     function ttPickTrack(tracks) {
         for (var i = 0; i < tracks.length; i++) {
-            if (/^pl/i.test(String(tracks[i].languageCode || ''))) return { url: tracks[i].baseUrl, nativePl: true };
+            if (isTgt(tracks[i].languageCode)) return { url: tracks[i].baseUrl, nativePl: true };
         }
         return tracks.length ? { url: tracks[0].baseUrl, nativePl: false } : null;
     }
@@ -1388,7 +1346,7 @@ if (!('__lektorBufPauza' in window)) {
         if (tracks && tracks.length === 1 && tracks[0] && tracks[0].url && !tracks[0].baseUrl) pick = tracks[0];
         else pick = ttPickTrack(tracks || []);
         if (!pick || !pick.url) return;
-        var url = pick.url + (pick.url.indexOf('?') === -1 ? '?' : '&') + 'fmt=json3' + (pick.nativePl ? '' : '&tlang=pl');
+        var url = pick.url + (pick.url.indexOf('?') === -1 ? '?' : '&') + 'fmt=json3' + (pick.nativePl ? '' : '&tlang=' + ({ he: 'iw', zh: 'zh-Hans' }[TGT()] || TGT()));
         var apply = function (cues) { ttApply(cues); };
         fetch(url, { credentials: 'omit' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
             var cues = ttParseJson3(data);
@@ -1445,6 +1403,7 @@ if (!('__lektorBufPauza' in window)) {
         if (!vid) { ttSubs = []; return; }
         if (vid === ttVideoId && (ttSubs.length || autoBusy)) return;
         if (!IS_EMBED && vid === autoFailVid) return;
+        if (!IS_EMBED && ttVideoId && opt('extTrStopWithLektor', false)) autoCancel();   // [AGENT-EXP] 2026-12-27: kolejka poprzedniego filmu
         ttVideoId = vid;
         ttSubs = [];
         ttPlayed.clear();
@@ -1461,6 +1420,7 @@ if (!('__lektorBufPauza' in window)) {
     var autoBusy = false, autoToken = 0, autoDone = 0, autoStatusText = '', autoFailVid = '';
 
     function setStatus(t) {
+        if (TGT() !== 'pl') t = String(t).replace(/→pl\b/g, '→' + TGT()).replace(/(napisy) PL/i, '$1');   // [AGENT-EXP] 2026-12-26
         autoStatusText = t;
         try { document.documentElement.setAttribute('data-livedub-auto', t); } catch (e) {}
         try { if (window.__LivedubPanel && window.__LivedubPanel.status) window.__LivedubPanel.status(t); } catch (e) {}
@@ -1471,7 +1431,8 @@ if (!('__lektorBufPauza' in window)) {
         var msg = { reqId: id, cmd: cmd };
         msg[BRIDGE_TAG] = 'req';
         for (var k in payload) msg[k] = payload[k];
-        window.postMessage(msg, location.origin);
+        // [AGENT-EXP] 2026-12-26: pierwsze pytanie (meta) idzie zaraz po starcie — czekamy, aż wczyta się język lektora
+        (self.MLi18n ? self.MLi18n.ready : Promise.resolve()).then(function () { msg.tgt = TGT(); window.postMessage(msg, location.origin); });
         return id;
     }
     window.addEventListener('message', function (ev) {
@@ -1516,11 +1477,15 @@ if (!('__lektorBufPauza' in window)) {
         return cues;
     }
 
-    // OPTIONS-PAGE: pytamy bridge, czy film jest polski (opcja „polskie kanały")
+    // OPTIONS-PAGE: pytamy bridge, w jakim języku mówi film. [AGENT-EXP] 2026-12-27: co 2 s, nie raz na film — ścieżkę audio można
+    // przełączyć w trakcie; brak odpowiedzi (np. autoCancel czyści oczekujące) nadrabia następne pytanie.
     function optCheckPolish(vid) {
-        if (IS_EMBED || optPolishVideoId === vid) return;
-        optPolishVideoId = vid; optPolishVideo = false;
-        try { bridgeCall('meta', {}, function (r) { if (!r || !r.ok || optPolishVideoId !== vid) return; if (r.videoId === vid) optPolishVideo = !!r.polish; else optPolishVideoId = ''; /* player niegotowy — ponów */ }); } catch (e) {}
+        if (IS_EMBED) return;
+        var teraz = Date.now();
+        if (optPolishVideoId !== vid) { optPolishVideoId = vid; optPolishVideo = optPolishDub = false; optPolishAt = 0; }
+        if (teraz - optPolishAt < 2000) return;
+        optPolishAt = teraz;
+        try { bridgeCall('meta', {}, function (r) { if (r && r.ok && optPolishVideoId === vid && r.videoId === vid) { optPolishVideo = !!r.jezyk; optPolishDub = !!r.dub; } }); } catch (e) {}
     }
     // ===== Pamięć napisów (90 dni, service worker → IndexedDB) =====
     // Po powrocie do filmu napisy (już po polsku) biorą się z pamięci — bez pobierania i tłumaczenia.
@@ -1552,13 +1517,13 @@ if (!('__lektorBufPauza' in window)) {
                 if (memToken !== autoToken) return;
                 if (!mem) { autoLoad(vid, 0, true); return; }
                 // [AGENT-EXP] zapis sprzed „całych zdań” (tłumaczone kawałki) — pobierz i przetłumacz jeszcze raz
-                if (zdOn && !mem.zd && !/^pl/i.test(mem.lang || '')) { autoLoad(vid, 0, true); return; }
+                if (zdOn && !mem.zd && !isTgt(mem.lang)) { autoLoad(vid, 0, true); return; }
                 var cues = mem.cues.map(function (c) { return { startMs: c[0], endMs: c[1], src: c[2], text: c[3] || null }; });
                 ttSubs = cues;
                 ttSrcLabel = 'pamięć napisów (napisy YouTube)';   // [FIX 2026-11-02] „czytam z: …"
                 ttPlayed.clear(); ttPreloaded.clear();
                 var missing = cues.filter(function (c) { return !c.text; }).length;
-                if (!missing || /^pl/i.test(mem.lang || '')) {
+                if (!missing || isTgt(mem.lang)) {
                     autoBusy = false;
                     startTtLoop();
                     setStatus('Z pamięci — napisy PL: ' + cues.length + ' kwestii, lektor czyta');
@@ -1573,21 +1538,21 @@ if (!('__lektorBufPauza' in window)) {
         // [AGENT-EXP] 2026-10-21: najpierw polska wersja od YouTube („Automatyczne tłumaczenie”, tlang=pl — jak Live Dubbing):
         // tłumaczy serwer YouTube, bez limitu. Nie wyszło (ścieżka nieprzetłumaczalna, pusto, błąd) → stara droga niżej.
         if (!noYtTr && opt('ytTlangPl', true)) {
-            setStatus('Pobieram polskie napisy z YouTube…');
-            bridgeCall('get', { videoId: vid, tlang: 'pl' }, function (r) {
+            setStatus(TGT() === 'pl' ? 'Pobieram polskie napisy z YouTube…' : 'Pobieram napisy…');
+            bridgeCall('get', { videoId: vid, tlang: TGT() }, function (r) {
                 if (token !== autoToken) return;
                 if (!r.ok && /nie gotowy/i.test(r.error || '') && (attempt || 0) < 8) {
                     setTimeout(function () { if (token === autoToken) autoLoad(vid, (attempt || 0) + 1, true); }, 2000);
                     return;
                 }
-                var yc = r.ok && /^pl/i.test(r.lang || '') ? parseSrt(r.srt) : [];
+                var yc = r.ok && isTgt(r.lang) ? parseSrt(r.srt) : [];
                 if (!yc.length) { autoLoad(vid, attempt, true, true); return; }
                 // auto-napisy to kawałki zdań — przy „całych zdaniach” sklejamy je jak przy tłumaczeniu
                 yc = zdMerge(yc, 'src').map(function (c) { return { startMs: c.startMs, endMs: c.endMs, src: c.src, text: c.src }; });
                 ttSubs = yc;
-                ttSrcLabel = r.ytTr ? 'napisy YouTube — tłumaczenie YouTube' : 'polskie napisy YouTube';   // [FIX 2026-11-02]
+                ttSrcLabel = r.ytTr ? 'napisy YouTube — tłumaczenie YouTube' : TGT() === 'pl' ? 'polskie napisy YouTube' : 'napisy YouTube';   // [FIX 2026-11-02]
                 ttPlayed.clear(); ttPreloaded.clear();
-                ytMemSave(vid, 'pl', yc);
+                ytMemSave(vid, TGT(), yc);
                 autoBusy = false;
                 startTtLoop();
                 setStatus('Napisy PL' + (r.ytTr ? ' (tłumaczenie YouTube)' : '') + ': ' + yc.length + ' kwestii');
@@ -1607,11 +1572,11 @@ if (!('__lektorBufPauza' in window)) {
             var cues = parseSrt(r.srt);
             if (!cues.length) { autoBusy = false; setStatus('Napisy: brak zdań do przeczytania'); return; }
             // [AGENT-EXP] do tłumaczenia idą całe zdania (sklejone kwestie), nie kawałki
-            if (!/^pl/i.test(r.lang || '')) cues = zdMerge(cues, 'src').map(function (c) { return { startMs: c.startMs, endMs: c.endMs, src: c.src, text: null }; });
+            if (!isTgt(r.lang)) cues = zdMerge(cues, 'src').map(function (c) { return { startMs: c.startMs, endMs: c.endMs, src: c.src, text: null }; });
             ttSubs = cues;
-            ttSrcLabel = /^pl/i.test(r.lang || '') ? 'polskie napisy YouTube' : 'napisy YouTube → tłumaczenie';   // [FIX 2026-11-02]
+            ttSrcLabel = isTgt(r.lang) ? (TGT() === 'pl' ? 'polskie napisy YouTube' : 'napisy YouTube') : 'napisy YouTube → tłumaczenie';   // [FIX 2026-11-02]
             ttPlayed.clear(); ttPreloaded.clear();
-            if (/^pl/i.test(r.lang || '')) { // natywne polskie — bez tłumaczenia
+            if (isTgt(r.lang)) { // natywne polskie — bez tłumaczenia
                 cues.forEach(function (c) { c.text = c.src; });
                 ytMemSave(vid, r.lang, cues);
                 autoBusy = false;
@@ -1632,15 +1597,27 @@ if (!('__lektorBufPauza' in window)) {
       return !a || !b || !(b.startMs - a.endMs < 2000);
     });
   }
+    // [AGENT-EXP] 2026-12-27: „Zatrzymaj tłumaczenie razem z lektorem” — stop zapamiętuje, co było tłumaczone, włączenie lektora rusza dalej
+    // (dawniej reszta filmu zostawała nieprzetłumaczona, a następny film tłumaczył się mimo wyłączonego lektora).
+    var trTeraz = null;   // { cues, lang } bieżącego filmu
+    function trStoi() { return !!(window.__LivedubOpts && window.__LivedubOpts.trStoi()); }
+    if (!IS_EMBED && window.__LivedubOpts) window.__LivedubOpts.onTr(function (stop) {
+        if (!trTeraz || trTeraz.cues !== ttSubs) return;   // jeszcze się pobiera albo inny film — zatrzyma się w autoTranslate
+        if (stop) { if (autoBusy) { autoCancel(); setStatus('Tłumaczenie wstrzymane — lektor wyłączony'); } }
+        else if (trTeraz.cues.some(function (c) { return c.text === null; })) { autoBusy = true; autoTranslate(trTeraz.cues, trTeraz.lang, ++autoToken); }
+    });
+    window.addEventListener('pagehide', function () { if (opt('extTrStopWithLektor', false)) autoCancelExt(); });   // zamknięta karta: kolejka w tle też staje
     function autoTranslate(cues, lang, token) {
+        trTeraz = { cues: cues, lang: lang };
+        if (trStoi()) { autoBusy = false; startTtLoop(); setStatus('Tłumaczenie wstrzymane — lektor wyłączony'); return; }
         // EXT-TRANSLATE (eksperyment): gdy extTrOn === true, kwestie ida porcjami
-        // do SW (Google/Bing/DeepL rotacyjnie) zamiast do lokalnego Translatora Chrome.
+        // do SW (Google/Bing rotacyjnie) zamiast do lokalnego Translatora Chrome.
         // Lokalna sciezka ponizej — NIETKNIETA, dziala jak dotad.
         // [AGENT-EXP] 2026-10-17: silnik z ustawień (domyślnie „lokalny” = angielski Translatorem Chrome); bez wymuszania
         if (opt('extTrOn', false)) { ttSrcLabel = 'napisy YouTube → tłumaczenie sieciowe'; autoTranslateExt(cues, lang, token); return; }   // [FIX 2026-11-02] źródło
-        // [AGENT-EXP] 2026-10-15: „Angielski lokalnie, inne języki w chmurze” — nieangielskie napisy idą paczkami
-        // do SW (EXT_TR_LIST → Bing; gdy zawiedzie — Google / DeepL) zamiast do lokalnego Translatora Chrome.
-        if (opt('extTrNonEnCloud', true) && !/^(a\.)?en\b/i.test(String(lang || ''))) { ttSrcLabel = 'napisy YouTube → tłumacz w chmurze (Bing)'; autoTranslateCloud(cues, lang, token); return; }   // [FIX 2026-11-02] źródło
+        // [AGENT-EXP] 2026-12-27: „Tylko angielski lokalnie” — inne napisy idą paczkami do SW (EXT_TR_LIST → chmura).
+        // Wyłączone: najpierw Translator Chrome, a gdy nie ma pakietu — też SW (niżej, r.done bez r.ok).
+        if (opt('extTrOnlyEnLocal', false) && !/^(a\.)?en\b/i.test(String(lang || ''))) { ttSrcLabel = 'napisy YouTube → tłumaczenie'; autoTranslateCloud(cues, lang, token); return; }   // [FIX 2026-11-02] źródło
         ttSrcLabel = 'napisy YouTube → Translator Chrome';   // [FIX 2026-11-02] źródło
         // Na bieżąco: od okolic bieżącego czasu w przód, potem to, co było wcześniej; lektor czyta już w trakcie tłumaczenia.
         // Do tłumacza idzie samo zdanie + idx; czasy zostają w cues.
@@ -1675,17 +1652,21 @@ if (!('__lektorBufPauza' in window)) {
                     setStatus('Gotowe — napisy PL (Translator Chrome): ' + cues.length + ' kwestii, lektor czyta');
                     startTtLoop();
                 } else {
-                    ttSubs = []; // brak/niepełne tłumaczenie → lektor milczy
-                    autoFailVid = ttVideoId; // bez ponawiania co 3 s
-                    setStatus('Tłumaczenie: ' + (r.error || 'błąd'));
+                    // [AGENT-EXP] 2026-12-27: brak pakietu w Chrome → chmura (dawniej lektor milczał)
+                    ttSrcLabel = 'napisy YouTube → tłumaczenie';
+                    autoBusy = true;
+                    autoTranslateCloud(cues, lang, token);
                 }
             }
         });
     }
 
-    // [AGENT-EXP] 2026-10-15: nieangielskie napisy przy silniku „lokalny” — paczki po 60 kwestii (2500 znaków)
-    // do SW (EXT_TR_LIST; przy „lokalnym” SW tłumaczy je Bingiem), od bieżącego miejsca filmu; lektor czyta w trakcie.
+    // [AGENT-EXP] 2026-10-15: napisy, których nie tłumaczy Chrome na stronie — paczki po 60 kwestii (2500 znaków)
+    // do SW (EXT_TR_LIST; SW wybiera tłumacza), od bieżącego miejsca filmu; lektor czyta w trakcie.
+    // [AGENT-EXP] 2026-12-27: kto naprawdę tłumaczy (odpowiedź service workera), zamiast stałego „Bing”; pamięć / słownik = bez nazwy
+    function trNazwa(e) { return /^Translator Chrome/.test(e || '') ? 'Translator Chrome' : { google: 'Google', gtab: 'Google', bing: 'Bing', ai: 'AI' }[e] || ''; }
     function autoTranslateCloud(cues, lang, token) {
+        var kto = '';
         var v = getVideo();
         var nowMs = v ? v.currentTime * 1000 : 0;
         var first = 0, i, order = [];
@@ -1697,14 +1678,14 @@ if (!('__lektorBufPauza' in window)) {
         var memVid = ttVideoId;
         if (!order.length) { autoBusy = false; ytMemSave(memVid, lang, cues); setStatus('Z pamięci — napisy PL: ' + cues.length + ' kwestii'); return; }
         autoDone = cues.length - order.length;
-        setStatus('Tłumaczę w chmurze (' + lang + '→pl, Bing): ' + autoDone + '/' + cues.length);
+        setStatus('Tłumaczę (' + lang + '→pl): ' + autoDone + '/' + cues.length);
         var fails = 0;
         var next = function () {
             if (token !== autoToken) return;
             if (!order.length) {
                 autoBusy = false;
                 ytMemSave(memVid, lang, cues);
-                setStatus('Gotowe — napisy PL (chmura, Bing): ' + cues.length + ' kwestii, lektor czyta');
+                setStatus('Gotowe — napisy PL' + (kto ? ' (' + kto + ')' : '') + ': ' + cues.length + ' kwestii, lektor czyta');
                 return;
             }
             var batch = [], chars = 0;
@@ -1720,9 +1701,11 @@ if (!('__lektorBufPauza' in window)) {
                         return;
                     }
                     fails = 0;
+                    kto = trNazwa(r.engine) || kto;
+                    if (kto) ttSrcLabel = 'napisy YouTube → ' + kto;
                     batch.forEach(function (ix, j) { cues[ix].text = cleanTranslationJunk(r.texts[j] || '') || ''; });
                     autoDone += batch.length;
-                    setStatus('Tłumaczę w chmurze (' + lang + '→pl, Bing): ' + autoDone + '/' + cues.length);
+                    setStatus('Tłumaczę (' + lang + '→pl' + (kto ? ', ' + kto : '') + '): ' + autoDone + '/' + cues.length);
                     if (autoDone % 120 < batch.length) ytMemSave(memVid, lang, cues);
                     next();
                 });
@@ -1747,7 +1730,8 @@ if (!('__lektorBufPauza' in window)) {
         startTtLoop();
         var memVid = ttVideoId;
         if (!order.length) { autoBusy = false; ytMemSave(memVid, lang, cues); setStatus('Z pamięci — napisy PL: ' + cues.length + ' kwestii'); return; }
-        var items = order.map(function (idx) { return { idx: idx, text: cues[idx].src }; });
+        var obrk = ctxBrk(cues, order);   // [AGENT-EXP] 2026-12-27: pauzy — bez nich tłumacz dostawał po 3 kwestie
+        var items = order.map(function (idx, j) { return { idx: idx, text: cues[idx].src, brk: obrk[j] }; });
         autoDone = cues.length - order.length;
         extTrJobSeq++;
         extTrJobId = 'yt_' + ttVideoId + '_' + extTrJobSeq;
@@ -1762,7 +1746,7 @@ if (!('__lektorBufPauza' in window)) {
                 c.text = t || '';
                 c.extEngine = msg.engine || '';
                 autoDone++;
-                if (autoDone % 10 === 0 || autoDone === cues.length) setStatus('Tłumaczę sieciowo (' + (msg.engine || '?') + '): ' + autoDone + '/' + cues.length);
+                if (autoDone % 10 === 0 || autoDone === cues.length) setStatus('Tłumaczę sieciowo (' + (trNazwa(msg.engine) || lang + '→pl') + '): ' + autoDone + '/' + cues.length);
                 if (autoDone % 50 === 0) ytMemSave(memVid, lang, cues);
             } else if (msg.action === 'EXT_TR_DONE') {
                 try { chrome.runtime.onMessage.removeListener(onExtMsg); } catch (e) {}
@@ -1834,7 +1818,7 @@ if (!('__lektorBufPauza' in window)) {
             S.tick({
                 list: ttSubs, nowMs: nowMs, off: off, rate: v.playbackRate || 1, lookaheadMs: fileLookahead,
                 budget: S.budgetFor(v), canPlay: S.canPlay(v) && !__embedPausedByUser,
-                preloaded: ttPreloaded, played: ttPlayed,
+                preloaded: ttPreloaded, played: ttPlayed, video: IS_EMBED ? null : v,
                 keyOf: function (c) { return c; },
                 idOf: function (c, i) { return (IS_EMBED ? 'em_tt_' : 'tt_') + i; },
                 onPlay: function (sub) {
@@ -1851,7 +1835,6 @@ if (!('__lektorBufPauza' in window)) {
                         if (window.__LivedubPanel.isBlocked(sub.text)) { window.__LivedubPanel.log(sub.text, 'blocked'); return false; }
                         window.__LivedubPanel.log(sub.text, 'spoken');
                     }
-                    optPauseForLektor(); // OPTIONS-PAGE
                 },
                 afterPlay: function (sub) {
                     // === EMBED: ducking strony glownej na czas kwestii z osi czasu ===
@@ -1884,7 +1867,8 @@ if (!('__lektorBufPauza' in window)) {
     var czSig = '';
     setInterval(function () {
         if (IS_EMBED || !ttSubs.length) return;
-        var sig = ttSubs.length + '|' + String((ttSubs[0] && (ttSubs[0].text || ttSubs[0].src)) || '').slice(0, 24);
+        // [AGENT-EXP] 2026-12-27: + liczba przetłumaczonych — tłumaczenie dochodzi partiami, a cenzor dostawał tylko pierwszą
+        var sig = ttSubs.length + '|' + ttSubs.filter(function (c) { return c.text; }).length + '|' + String((ttSubs[0] && (ttSubs[0].text || ttSubs[0].src)) || '').slice(0, 24);
         if (sig === czSig) return;
         czSig = sig;
         try {

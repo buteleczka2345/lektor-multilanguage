@@ -176,7 +176,7 @@ export async function setVoice(voice) {
  * @param {string} text
  * @returns {Array<{ phonemes: string, terminator: string, isSentenceEnd: boolean }>}
  */
-export function getPhonemes(text) {
+export function getPhonemes(text, tryb = espeakPHONEMES_IPA) {   // [AGENT-EXP] 2026-12-26: tryb — Kokoro potrzebuje znaku łączenia głosek
   requireInitialized();
 
   const bytes = Module.lengthBytesUTF8(text) + 1;
@@ -193,7 +193,7 @@ export function getPhonemes(text) {
       const phonemes = espeak_TextToPhonemesWithTerminator(
         textPtrCell,
         espeakCHARS_AUTO,
-        espeakPHONEMES_IPA,
+        tryb,
         terminatorCell
       );
       const terminator = Module.getValue(terminatorCell, 'i32');

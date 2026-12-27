@@ -123,6 +123,8 @@
 
     function findVideo() {
         try {
+            // [AGENT-EXP] 2026-12-27: Prime — odtwarzacz, nie zwiastun
+            if (/(^|\.)(primevideo|amazon)\.com$/.test(location.hostname) && window.__LektorSched && window.__LektorSched.film) return window.__LektorSched.film();
             var list = document.querySelectorAll('video');
             if (!list.length) return null;
             // Netflix trzyma czasem kilka <video> (np. reklama + właściwy) —
@@ -348,6 +350,7 @@
         applyVisibility();
         return ctrlRow;
     };
+    try { var pan = window.__LektorPanelBox; if (pan && pan.box.isConnected) { var wiersz = window.__LektorControlsRow(); if (wiersz) pan.box.insertBefore(wiersz, pan.przed); } } catch (e) {}   // panel był pierwszy (strony Łowcy): bez drugiego paska na nim
     // Wykrycie API odtwarzacza Netflixa (diagnostyka + ustawienie nfReady).
     if (IS_NETFLIX) { pingNetflix(); setTimeout(pingNetflix, 3000); }
 })();

@@ -54,6 +54,22 @@
         });
     } catch (e) {}
 
+    // [AGENT-EXP] 2026-12-27: odstępy paska od brzegów filmu (px), żeby zrównać go z paskiem serwisu — suwaki w popupie,
+    // osobno Prime i Netflix; 0 = cała szerokość filmu, jak dotąd.
+    var ODST = /(^|\.)(primevideo|amazon)\.com$/.test(location.hostname) ? ['lektorBarPrimeL', 'lektorBarPrimeR']
+        : /(^|\.)netflix\.com$/.test(location.hostname) ? ['lektorBarNfL', 'lektorBarNfR'] : null;
+    var odst = [0, 0];
+    if (ODST) try {
+        chrome.storage.local.get(ODST, function (r) { odst = ODST.map(function (k) { return Number(r && r[k]) || 0; }); });
+        chrome.storage.onChanged.addListener(function (ch, area) {
+            if (area === 'local') ODST.forEach(function (k, i) { if (ch[k]) { odst[i] = Number(ch[k].newValue) || 0; tick(); } });   // od razu, w trakcie przesuwania
+        });
+    } catch (e) {}
+    function zOdstepem(r, l, p) {   // w małym oknie odstępy maleją, pasek ma zawsze co najmniej 120 px
+        var k = l + p > 0 ? Math.min(1, Math.max(0, r.width - 120) / (l + p)) : 0;
+        return { left: r.left + l * k, bottom: r.bottom, width: r.width - (l + p) * k };
+    }
+
     function hash(t) {   // jak ttsCacheId w background.js
         t = String(t || '');
         var h = 5381;
@@ -217,7 +233,7 @@
         var d = pick();
         if (d) return d;
         if (!srcName()) return null;
-        var v = document.querySelector('video');
+        var v = window.__LektorSched.film();   // [AGENT-EXP] 2026-12-27
         if (!v || !v.isConnected) return null;
         return { video: v, list: [], live: false, soft: true, ready: function () { return false; }, spoken: function () { return false; } };
     }
@@ -342,6 +358,7 @@
         // [FIX 2026-11-16] pełny ekran na samym <video>: przeglądarka nie rysuje na nim żadnych nakładek
         var fe = document.fullscreenElement;
         if (fe && fe.tagName === 'VIDEO') { why = 'pełny ekran na <video> — przeglądarka nie pokazuje nakładek na filmie'; hide(); return; }
+        r = zOdstepem(r, odst[0], odst[1]);
         why = '';
         refreshAudio();
         refreshStats();   // [FIX 2026-11-02]
@@ -423,7 +440,7 @@
             // naprawdę jest tłumaczenie (na Netflixie wszystkie kwestie mają tekst, więc 668/668 to szum).
             // 2026-12-18: + do której minuty FILMU sięga gotowy zapas (bez dziur) — przy długim buforze czytelniej niż sam czas
             lbl.textContent = pos + ' · 🔊 zapas ' + mmss(s.aheadEnd - now)
-                + (!narrow && s.aheadEnd > now + 1000 ? ' (do ' + clock(s.aheadEnd) + ')' : '')
+                + (!narrow && s.aheadEnd > now + 1000 ? ' (→ ' + clock(s.aheadEnd) + ')' : '')
                 + (limitMs > 0 ? ' / ' + mmss(limitMs) : '')
                 + (d.noTranslate || narrow ? '' : ' · ' + s.ready + '/' + list.length) + extra;
         }

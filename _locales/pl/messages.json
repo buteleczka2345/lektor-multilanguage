@@ -13,5 +13,8 @@
   },
   "cmdKarta": {
     "message": "Film w karcie → napisy: start / stop"
+  },
+  "cmdCzytaj": {
+    "message": "Czytaj zaznaczony tekst: start / stop"
   }
 }
