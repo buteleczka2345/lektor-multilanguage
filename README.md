@@ -21,6 +21,27 @@ Multilektor to **wielojęzyczny lektor napisów** dla stron streamingowych. Pobi
 
 ---
 
+## 🗣 Głosy — co wybrać?
+
+Wszystkie działają w przeglądarce, bez serwera i bez konta (wyjątek opisany pod tabelą). Wybrany głos pobiera się raz, potem działa bez internetu.
+
+| Głos | Dla kogo | Pobieranie |
+|---|---|---|
+| ⭐ **Phonon** — polecany po polsku | naturalnie brzmiący polski lektor, 18 głosów męskich i żeńskich | nic, polski jest w paczce |
+| ⭐ **Matcha** — domyślny polski | lekki, dobry na słabszy komputer; także angielski, chiński, japoński, kataloński i inne | ok. 100 MB |
+| 🆕 **Kokoro** | polski (Mateusz), niemiecki, angielski, hiszpański, francuski, włoski, portugalski, hindi, japoński, chiński | 97–326 MB |
+| 🆕 **Kitten TTS 2** | najmniejszy: Nano albo Mini (16 języków) | 17 lub 83 MB |
+| 🆕 **MeloTTS** | angielski z różnymi akcentami, hiszpański, francuski, chiński, japoński, koreański | 171–188 MB |
+| 🆕 **Africa TTS** | 92 języki Afryki | 111 MB |
+| **Supertonic** | 31 języków, 10 głosów | ok. 380 MB |
+| **Piper / MMS** | najwięcej języków, w tym 49 nowych głosów Piper | zależnie od głosu |
+
+🆕 = nowe w wersji 3.7.9. Phonon mówi też w innych językach: angielski pobiera się bez logowania, pozostałe wymagają darmowego konta Hugging Face.
+
+**Jak włączyć:** kliknij ikonę Multilektora → zakładka **Lektor** → **Silnik mowy** → wybierz głos.
+
+---
+
 ## Jak zainstalować?
 
 1. Pobierz `Multilektor-3.7.9.zip` ze strony [Releases](https://github.com/buteleczka2345/lektor-multilanguage/releases/latest) i rozpakuj.
