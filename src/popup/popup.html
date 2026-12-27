@@ -182,6 +182,8 @@
             <input type="range" id="speedRange" min="0.5" max="3.0" step="0.1" value="1.0">
             <!-- [AGENT-EXP] 2026-10-26: auto-nadrabianie (klucz autoCatchup, ten sam co w Ustawieniach) -->
             <!-- [AGENT-EXP] 2026-12-05: limit z suwaka Najszybciej (Ustawienia → Tempo) --><label class="check" title="Przyspiesza (do limitu „Najszybciej” z Ustawień → Tempo), gdy kwestia nie mieści się w czasie albo w kolejce czekają następne"><input type="checkbox" id="autoCatchupCheck" checked> Auto-nadrabianie (do limitu z Ustawień, gdy kwestia nie mieści się w czasie)</label>
+            <!-- [AGENT-EXP] 2026-12-27: slowVideo, domyślnie wyłączone -->
+            <label class="check" title="Gdy zdanie lektora jest dłuższe niż czas na nie, film zwalnia i zaraz wraca do Twojej prędkości. Lektor nie musi tak przyspieszać. Jak mocno zwalnia, ustawisz w Ustawieniach → Tempo."><input type="checkbox" id="slowVideoCheck"> Zwalniaj film przy długich kwestiach</label>
         </div>
 
         <div class="card" data-mod="ducking">

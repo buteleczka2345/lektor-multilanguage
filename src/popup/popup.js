@@ -3112,6 +3112,15 @@ chrome.storage.onChanged.addListener((ch, area) => {
     });
 })();
 
+// [AGENT-EXP] 2026-12-27: checkbox „Zwalniaj film przy długich kwestiach” (slowVideo, domyślnie wyłączony).
+(function () {
+    const chk = document.getElementById('slowVideoCheck');
+    if (!chk) return;
+    chrome.storage.local.get('slowVideo', (r) => { chk.checked = !!(r && r.slowVideo); });
+    chk.addEventListener('change', () => chrome.storage.local.set({ slowVideo: chk.checked }));
+    chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.slowVideo) chk.checked = !!ch.slowVideo.newValue; });
+})();
+
 // [AGENT-EXP] 2026-10-17: „💾 Zapisz bufor filmu” — kwestie z RAM aktywnej karty → ZIP w Pobranych.
 (function () {
     const btn = document.getElementById('saveBufferBtn');

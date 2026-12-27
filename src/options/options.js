@@ -40,13 +40,16 @@ const SCHEMA = [
       ['A', 'A — Za wideo 1:1'], ['B', 'B — Za wideo łagodnie'], ['C', 'C — Stałe tempo']] },
     { k: 'tempoMin', t: 'range', def: 1, min: 0.5, max: 1.5, step: 0.05, fmt: (v) => String(Math.round(v * 100) / 100).replace('.', ',') + '×', label: '🐢 Najwolniej', hint: 'Lektor nigdy nie mówi wolniej (np. gdy film jest zwolniony).' },
     { k: 'tempoMax', t: 'range', def: 1.5, min: 1, max: 3, step: 0.05, fmt: (v) => String(Math.round(v * 100) / 100).replace('.', ',') + '×', label: '🐇 Najszybciej', hint: 'Lektor nigdy nie mówi szybciej — dotyczy prędkości z popupu, przyspieszonego filmu i auto-nadrabiania.' },
+    // [AGENT-EXP] 2026-12-27: offscreen.js dopasujTempo (filmMin)
+    { k: 'slowVideoDo', t: 'range', def: 0.75, min: 0.1, max: 2, step: 0.05, fmt: (v) => String(Math.round(v * 100) / 100).replace('.', ',') + '×', label: '🎬 Film zwalnia najwolniej do', hint: 'Dla opcji „Zwalniaj film przy długich kwestiach” (włączasz ją w popupie, przy prędkości lektora). Przy 1× film oglądany na 2× zwolni najwyżej do normalnej prędkości, a oglądany na 1× nie zwolni wcale. Zwalnia tylko tyle, ile trzeba.' },
     { k: 'compressor', t: 'bool', def: false, label: 'Anty-trzask', hint: 'Kompresor na wyjściu lektora' }
   ]},
   { sec: '🗂️ Karty i pauza', sub: 'Zachowanie przy wielu kartach i pauzie.', items: [
     { k: 'singleTabMode', t: 'bool', def: true, label: 'Tylko jedna karta naraz', krotko: 'Gdy filmy grają w kilku kartach, lektor czyta tylko w tej, którą oglądasz.', hint: 'Działa na każdej stronie. Karta w tle czyta dalej tylko wtedy, gdy w oglądanej nic nie gra. Wyłączone = czytają wszystkie karty naraz.' },
     { k: 'autoMuteHidden', t: 'bool', def: true, label: 'Wyciszaj kartę w tle', krotko: 'Lektor milknie, gdy przejdziesz na inną kartę albo zminimalizujesz okno.', hint: 'Wyłączone = lektor czyta dalej w tle, na każdej stronie. Kliknięcie w inne okno go nie ucisza, dopóki film widać na ekranie.' },   // [AGENT-EXP] 2026-11-29
     { k: 'pauseVideoWithLektor', t: 'bool', def: false, label: 'Pauzuj film razem z lektorem', hint: 'Film czeka, aż lektor skończy zdanie. Działa na każdej stronie.' },
-    { k: 'readToEnd', t: 'bool', def: false, label: 'Czytaj zawsze do końca', krotko: 'Lektor nie pomija zdań i nie ucina ich, gdy zatrzymasz film.', hint: 'Po pauzie kończy bieżące zdanie, a zaległe czyta po wznowieniu filmu. Przy gęstych napisach może zostawać w tyle za filmem. Przewinięcie filmu ucina czytanie od razu.' }
+    { k: 'readToEnd', t: 'bool', def: false, label: 'Czytaj zawsze do końca', krotko: 'Lektor nie pomija zdań i nie ucina ich, gdy zatrzymasz film.', hint: 'Po pauzie kończy bieżące zdanie, a zaległe czyta po wznowieniu filmu. Przy gęstych napisach może zostawać w tyle za filmem. Przewinięcie filmu ucina czytanie od razu.' },
+    { k: 'pauzaDoczytaj', t: 'bool', def: false, label: 'Po pauzie doczytaj zaległe', krotko: 'Lektor został w tyle? Zatrzymaj film, a przeczyta zaległe zdania i zamilknie.', hint: 'Czyta do miejsca, w którym stoi film; potem sam puszczasz film i ruszacie równo. Włączone = lektor nie pomija też spóźnionych zdań. Przewinięcie filmu ucina czytanie od razu.' }   // [AGENT-EXP] 2026-12-27
   ]},
   { sec: '📺 YouTube i filtry', id: 'ytSec', sub: 'Kiedy lektor ma milczeć i co ma pomijać.', items: [
     { k: 'detectYTPolish', t: 'bool', def: true, label: 'Wyłącz przy dubbingu w języku lektora', hint: 'Gdy w filmie wybrana jest ścieżka z dubbingiem w tym języku. Po zmianie ścieżki lektor wraca sam.' },

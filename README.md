@@ -1,4 +1,4 @@
-# Multilektor 3.7.9
+# Multilektor 3.8.0
 
 Rozszerzenie do przeglądarek Chrome / Edge (Manifest V3), które **czyta napisy z filmów i seriali głosem lektora** (text-to-speech), dzięki czemu możesz słuchać tłumaczenia zamiast go czytać na ekranie.
 
@@ -9,6 +9,13 @@ Rozszerzenie do przeglądarek Chrome / Edge (Manifest V3), które **czyta napisy
 Multilektor to **wielojęzyczny lektor napisów** dla stron streamingowych. Pobiera napisy wyświetlane na stronie (YouTube, Netflix, Prime Video i wiele innych) i odtwarza je głosem syntetycznym w czasie rzeczywistym. Działa jak osobisty lektor filmowy wbudowany w przeglądarkę — nie musisz szukać zewnętrznych plików z napisami ani korzystać z osobnych programów do tłumaczenia.
 
 ---
+
+## Co nowego w 3.8.0
+
+- **Zwalnianie filmu przy długich kwestiach:** gdy zdanie lektora nie mieści się w czasie napisu, film na chwilę zwalnia i sam wraca do Twojej prędkości. Włączasz w popupie przy prędkości lektora, a najniższą prędkość filmu (0,1–2×) ustawiasz w Ustawienia → Tempo.
+- **„Po pauzie doczytaj zaległe”:** po zatrzymaniu filmu lektor kończy zaległe zdania (Ustawienia → Karty i pauza).
+- **YouTube:** gdy film mówi w języku lektora, głośność filmu wraca do poprzedniej.
+- **Phonon:** cichszy, bez trzasków.
 
 ## Co nowego w 3.7.9
 
@@ -44,7 +51,7 @@ Wszystkie działają w przeglądarce, bez serwera i bez konta (wyjątek opisany 
 
 ## Jak zainstalować?
 
-1. Pobierz `Multilektor-3.7.9.zip` ze strony [Releases](https://github.com/buteleczka2345/lektor-multilanguage/releases/latest) i rozpakuj.
+1. Pobierz `Multilektor-3.8.0.zip` ze strony [Releases](https://github.com/buteleczka2345/lektor-multilanguage/releases/latest) i rozpakuj.
 2. Otwórz `chrome://extensions` i włącz „Tryb dewelopera”.
 3. Kliknij „Załaduj rozpakowane” i wskaż rozpakowany folder.
 
@@ -138,5 +145,5 @@ Modele głosów i dołączone silniki mają własne licencje. **Tylko do użytku
 ---
 
 **Autor:** buteleczka2345  
-**Wersja:** 3.7.9  
+**Wersja:** 3.8.0  
 **Repozytorium:** https://github.com/buteleczka2345/lektor-multilanguage

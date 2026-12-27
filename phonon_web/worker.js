@@ -117,7 +117,8 @@ async function loadSingleThreaded(options) {
 /** What WebGPU adapter the browser hands out, if any: the cheap check before loading weights. */
 async function webGpuAdapter() {
   try {
-    const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
+    // [AGENT-EXP] 2026-12-27: na Windows Chrome ignoruje powerPreference i wpisuje ostrzeżenie do błędów rozszerzenia (crbug 369219127)
+    const adapter = await navigator.gpu?.requestAdapter(/Windows/.test(navigator.userAgent) ? {} : { powerPreference: 'high-performance' });
     if (!adapter) return { hasWebGpu: false };
     // `info.isFallbackAdapter` in current browsers, `isFallbackAdapter` in older Chrome.
     return { hasWebGpu: true, adapter, fallbackAdapter: Boolean(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter) };

@@ -119,7 +119,8 @@ function phononWebSynthesize(text) {
 let phononSprzet = 'cpu', pwKartaZla = false, pwNaKarcie = '';   // pwNaKarcie: nazwa karty albo '' = procesor (PHONON_STAN)
 async function pwKarta() {
     try {
-        const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }), i = a.info || {};
+        // [AGENT-EXP] 2026-12-27: na Windows Chrome ignoruje powerPreference i wpisuje ostrzeżenie do błędów rozszerzenia (crbug 369219127)
+        const a = await navigator.gpu.requestAdapter(/Windows/.test(navigator.userAgent) ? {} : { powerPreference: 'high-performance' }), i = a.info || {};
         return a.isFallbackAdapter || i.isFallbackAdapter ? '' : [i.vendor, i.architecture].filter(Boolean).join(' ') || 'GPU';
     } catch (e) { return ''; }
 }
@@ -188,12 +189,13 @@ function phononWebSynthesizeNow(text, glos, jez, zPaczki) {
         .then((w) => {
             if (!w) return phononWebSynthesizeNow(text, glos, jez, zPaczki);
             const [t, pcm] = w;
-            // [AGENT-EXP] 2026-12-18: Phonon wychodzi cicho (szczyt -6…-9 dB) — każda kwestia do szczytu -1 dB, najwyżej ×4.
+            // [AGENT-EXP] 2026-12-18: Phonon wychodzi cicho (szczyt -6…-9 dB) — każda kwestia do wspólnego szczytu.
+            // [AGENT-EXP] 2026-12-27: szczyt -8 dB i najwyżej ×1,8 (było -1 dB i ×4): zapas przeciw trzaskom, prośba użytkownika. Inna wartość = nowy znacznik w ttsPersistKey.
             // (Wersja z -11 dB RMS i ścinaniem była za głośna — użytkownik kazał wrócić do tej i tak zostawić.)
             let pk = 0;
             for (let i = 0; i < pcm.length; i++) { const a = Math.abs(pcm[i]); if (a > pk) pk = a; }
-            const g = pk > 0 ? Math.min(4, 0.89 / pk) : 1;
-            if (g > 1) for (let i = 0; i < pcm.length; i++) pcm[i] *= g;
+            const g = pk > 0 ? Math.min(1.8, 0.405 / pk) : 1;
+            for (let i = 0; i < pcm.length; i++) pcm[i] *= g;
             return import('../../phonon_web/wav.js').then((w) => w.encodeWav(pcm, t.sampleRate));
         });
 }
@@ -426,6 +428,9 @@ let lectorSpeed = 1;
 let tempoMin = 1, tempoMax = 1.5;
 let tempoMode = 'C';          // A: ×wideo, B: połowa przyspieszenia wideo, C: stałe tempo
 let autoCatchup = true;       // dociąganie tempa, gdy kwestia nie mieści się w oknie
+let slowVideo = false;        // [AGENT-EXP] 2026-12-27: 🐢 zwalnianie filmu, gdy kwestia nie mieści się w oknie
+let filmMin = 0.75;           // najmniejsza prędkość zwolnionego filmu (Ustawienia → Tempo: slowVideoDo, ×)
+let doczytaj = false;         // [AGENT-EXP] 2026-12-27: „Po pauzie doczytaj zaległe” (pauzaDoczytaj) — jak readToEnd, ale zaległe czyta od razu, gdy film stoi
 let readToEnd = false;        // [AGENT-EXP] 2026-10-22: „Czytaj zawsze do końca” — każda kwestia noSkip, pauza filmu dokańcza zdanie
 let lectorCompressor = false; // anty-trzask: kompresor na wyjściu
 function clamp01(v) {
@@ -783,6 +788,9 @@ function applySettings(s) {
         if (tempoMin > tempoMax) tempoMin = tempoMax;
     }
     if (s.autoCatchup !== undefined) autoCatchup = !!s.autoCatchup;
+    if (s.slowVideo !== undefined) slowVideo = !!s.slowVideo;   // [AGENT-EXP] 2026-12-27
+    if (s.slowVideoDo !== undefined) filmMin = Math.min(2, Math.max(0.1, Number(s.slowVideoDo) || 0.75));
+    if (s.pauzaDoczytaj !== undefined) doczytaj = !!s.pauzaDoczytaj;   // [AGENT-EXP] 2026-12-27
     if (s.readToEnd !== undefined) readToEnd = !!s.readToEnd;   // [AGENT-EXP] 2026-10-22
     if (s.compressor !== undefined) {
         lectorCompressor = !!s.compressor;
@@ -1055,7 +1063,7 @@ function ttsPersistKey(msg, plain) {
         : eng === 'omnivoice' ? (msg.omnivoiceVoice !== undefined ? msg.omnivoiceVoice : omnivoiceVoice)
         : eng === 'kokoro' ? (msg.kokoroVoice || kokoroVoice)   // [AGENT-EXP] 2026-10-27
         : eng === 'neutts' ? (msg.neuttsVoice || neuttsVoice)   // [AGENT-EXP] 2026-12-25 NeuTTS
-        : eng === 'phonon' ? ((v) => v + '@glosno' + (/^web:/.test(v) && PHONON_WEB_BUILTIN.indexOf(v.split(':')[1]) < 0 ? '@plik' : '') + '@t' + (msg.phononTemp !== undefined ? Number(msg.phononTemp) || 0.9 : phononTemp))(String(msg.phononVoice || phononVoice))   // [AGENT-EXP] 2026-12-18 Phonon; '@plik': głos z folderu voices — stare nagrania tego klucza były błędnie głosem domyślnym; '@glosno': nagrania po pogłośnieniu (2026-12-18; od 2026-12-26 też głosy z serwera)
+        : eng === 'phonon' ? ((v) => v + (/^web:/.test(v) ? '@glosno5' : '@glosno') + (/^web:/.test(v) && PHONON_WEB_BUILTIN.indexOf(v.split(':')[1]) < 0 ? '@plik' : '') + '@t' + (msg.phononTemp !== undefined ? Number(msg.phononTemp) || 0.9 : phononTemp))(String(msg.phononVoice || phononVoice))   // [AGENT-EXP] 2026-12-18 Phonon; '@plik': głos z folderu voices — stare nagrania tego klucza były błędnie głosem domyślnym; '@glosno': nagrania po pogłośnieniu (2026-12-18; od 2026-12-26 też głosy z serwera); '@glosno5': głosy 🌐 po ściszeniu o 7 dB (2026-12-27)
         : eng === 'server' ? ((msg.serverUrl || serverUrl) + '|' + (msg.serverVoice !== undefined ? msg.serverVoice : serverVoice))   // [FIX 2026-11-02]
         : eng === 'matcha' ? ((msg.matchaVoice || matchaVoice) + (/^web:/.test(msg.matchaVoice || matchaVoice) && (msg.matchaWebTryb || matchaWebTryb) === 'cpu_fp32' ? '@fp32' : '')
             + (/^web:/.test(msg.matchaVoice || matchaVoice) && (msg.matchaWokoder || matchaWokoder) !== 'hifigan' ? '@vocos' : ''))   // [AGENT-EXP] 2026-12-09: osobne nagrania dla Vocosa
@@ -1459,6 +1467,24 @@ function clampSpeed(s) {
     return Math.min(tempoMax, Math.max(tempoMin, s)); // [AGENT-EXP] 2026-12-05 granice z suwaków (było 0,5–3)
 }
 
+// [AGENT-EXP] 2026-12-27: tempo głosu i filmu dla kwestii o długości durMs, gdy do końca jej okna zostało leftMs. Bez slowVideo jak dawniej:
+// samo auto-nadrabianie do tempoMax. Z slowVideo: głos najpierw do +25%, potem film do filmMin, a gdy to za mało — głos dalej do tempoMax.
+const GLOS_NAJPIERW = 1.25;
+// vr = prędkość filmu użytkownika; film = jej część (1 = bez zwalniania).
+function dopasujTempo(rate, durMs, leftMs, vr) {
+    const need = durMs / leftMs;
+    if (!(need > rate)) return { rate, film: 1 };
+    const max = autoCatchup ? Math.max(rate, Math.min(tempoMax, need)) : rate;
+    if (!slowVideo) return { rate: max, film: 1 };
+    const v = Math.min(max, rate * GLOS_NAJPIERW);
+    const film = Math.min(1, Math.max(filmMin / vr, v / need));
+    return { rate: Math.min(max, Math.max(v, need * film)), film };
+}
+function filmTempo(tab, tempo) {
+    if (!slowVideo || !tab || tab === 'x') return;
+    try { chrome.runtime.sendMessage({ action: 'TTS_FILM_TEMPO', tab, tempo }).catch(() => {}); } catch (e) {}
+}
+
 function finishCurrent() {
     if (queueDone) { const d = queueDone; d(); }
 }
@@ -1523,17 +1549,18 @@ function playNext(item) {
         const waiting = new Set(playQueue.filter((q) => q.group !== item.group).map((q) => q.group)).size;
         const boost = waiting > 0 ? Math.min(cap, baseRate * (1 + 0.08 * Math.min(5, waiting))) : baseRate;
         player.playbackRate = boost;
-        if (item.slotMs > 0 || item.deadline) {   // [FIX 2026-11-21] też paczki z własnym terminem
-            player.onloadedmetadata = () => {
-                player.onloadedmetadata = null;
-                const dur = player.duration;
-                if (!Number.isFinite(dur) || dur <= 0) return;
-                const left = item.deadline ? Math.max(300, item.deadline - Date.now() + 300) : item.slotMs;
-                const need = Math.min(cap, (dur * 1000) / left);
-                if (need > player.playbackRate) player.playbackRate = need;
-            };
-        }
     }
+    if ((autoCatchup || slowVideo) && (item.slotMs > 0 || item.deadline)) {   // [FIX 2026-11-21] też paczki z własnym terminem
+        player.onloadedmetadata = () => {
+            player.onloadedmetadata = null;
+            const dur = player.duration;
+            if (!Number.isFinite(dur) || dur <= 0) return;
+            const left = item.deadline ? Math.max(300, item.deadline - Date.now() + 300) : item.slotMs;
+            const t = dopasujTempo(player.playbackRate, dur * 1000, left, vr);   // [AGENT-EXP] 2026-12-27
+            player.playbackRate = t.rate;
+            filmTempo(item.tab, t.film);
+        };
+    } else filmTempo(item.tab, 1);
     if (item.test) {
         const gra = () => { if (player.src === item.url) testGra = { id: item.test, gra: true, ms: item.testMs, sek: player.duration, glosnosc: lectorVolume }; };
         const zle = () => { if (player.src === item.url) testGra = { id: item.test, blad: 'Nie udało się odtworzyć dźwięku.' }; };
@@ -1625,8 +1652,9 @@ function ordReset() { ord.head = ord.last + 1; ord.wait.clear(); hold = null; }
 // false = nic nie gra i nic nie czeka → zwykłe czyszczenie.
 let hold = null;   // nr jedynej kwestii, którą wolno grać, gdy film stoi
 function softStop() {
-    if (browserTts && browserTts.isBusy()) { browserTts.hold = true; return true; }   // 🗣
+    if (browserTts && browserTts.isBusy()) { browserTts.hold = !doczytaj; return true; }   // 🗣
     if (!queueActive && !playQueue.length && ord.head > ord.last) return false;
+    if (doczytaj) return true;   // bez hold: kolejka gra dalej do ostatniej zleconej kwestii
     if (hold === null) hold = queueActive ? playingNr : playQueue.length ? playQueue[0].nr : ord.head;
     return true;
 }
@@ -2337,7 +2365,7 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
 
     if (msg.action === 'TTS_PLAY') {
         { const t = aheadTab(msg.id); holdOff(t !== lastPlayTab); if (t !== 'x') lastPlayTab = t; }   // [FIX 2026-11-02] karta, która teraz czyta
-        if (readToEnd) msg.noSkip = true;   // [AGENT-EXP] 2026-10-22: „Czytaj zawsze do końca” — bez pomijania spóźnionych / nadmiarowych
+        if (readToEnd || doczytaj) msg.noSkip = true;   // [AGENT-EXP] 2026-10-22: „Czytaj zawsze do końca” — bez pomijania spóźnionych / nadmiarowych
         applyMsgSettings(msg);
         // [AGENT-EXP] 2026-10-21: 🗣 głos przeglądarki — własna kolejka speechSynthesis (max MAX_QUEUE czekających,
         // spóźnione kwestie z osi czasu pomijane jak w playQueue); tempo jak w playNext (popup × film wg tempoMode).
@@ -2348,17 +2376,17 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
             const tempoMul = tempoMode === 'C' ? 1 : (tempoMode === 'B' ? (1 + (vr - 1) * 0.5) : vr);
             let rate = clampSpeed(lectorSpeed * tempoMul);
             const slotMs = Number(msg.slotMs) || 0;
-            if (slotMs > 0 && autoCatchup) {   // szacunek długości (znakiNaSek) zamiast duration z <audio>
+            let film = 1;   // [AGENT-EXP] 2026-12-27
+            if (slotMs > 0 && (autoCatchup || slowVideo)) {   // szacunek długości (znakiNaSek) zamiast duration z <audio>
                 // [FIX 2026-11-21] jak w playNext: liczy się czas, który ZOSTAŁ do końca okna (synteza/kolejka go zjadły)
                 const left = Math.max(300, slotMs - (Date.now() - (Number(msg.__at) || Date.now())) + 300);
-                const need = (btext.length / znakiNaSek() * 1000) / left;
-                if (need > rate) rate = Math.min(tempoMax, need);   // [AGENT-EXP] 2026-12-05 limit z suwaka (było 1,8×)
+                ({ rate, film } = dopasujTempo(rate, btext.length / znakiNaSek() * 1000, left, vr));   // [AGENT-EXP] 2026-12-05 limit z suwaka (było 1,8×)
             }
             { const tb = aheadTab(msg.id); if (tb !== 'x') { try { chrome.runtime.sendMessage({ action: 'TTS_SPEAK', tab: tb }).catch(() => {}); } catch (e) {} } }   // [FIX 2026-11-02] 🔉
             browserTtsGet().speak(btext, {
                 clearQueue: false, rate, volume: lectorVolume, maxQueue: MAX_QUEUE, noSkip: !!msg.noSkip,
                 expireAt: slotMs > 0 && !msg.noSkip ? Date.now() + slotMs + 2500 : 0,
-                onstart: () => { if (testId(msg.id)) testGra = { id: testId(msg.id), gra: true, ms: 0, sek: 0, glosnosc: lectorVolume }; },
+                onstart: () => { filmTempo(aheadTab(msg.id), film); if (testId(msg.id)) testGra = { id: testId(msg.id), gra: true, ms: 0, sek: 0, glosnosc: lectorVolume }; },
                 onend: () => { if (testId(msg.id) && !(testGra && testGra.id === testId(msg.id))) testGra = { id: testId(msg.id), blad: 'Przeglądarka nie ma głosu w języku lektora.' }; }
             });
             offLogPush('play', String(msg.id || '').slice(0, 40) + ' (głos przeglądarki)');
@@ -2483,7 +2511,7 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
         // [FIX 2026-11-02] pauza z karty, która teraz NIE czyta (np. film w tle się skończył) — nie ucinamy lektora
         if (msg.tab != null && lastPlayTab && String(msg.tab) !== lastPlayTab) { dropTabItems(msg.tab); sendResponse({ status: 'other_tab' }); return true; }
         // [AGENT-EXP] 2026-10-22: pauza filmu przy „Czytaj zawsze do końca” — lektor dokańcza bieżące zdanie
-        if (readToEnd && msg.reason === 'pause' && softStop()) { sendResponse({ status: 'finishing' }); return true; }
+        if ((readToEnd || doczytaj) && msg.reason === 'pause' && softStop()) { sendResponse({ status: 'finishing' }); return true; }
         liveGen++;   // [FIX 2026-11-02] kwestie liczone teraz (każdy silnik) nie wejdą już do kolejki
         stLiveGen++;   // [VOX] Supertonic: kwestie liczone „na teraz” już nie wejdą do kolejki
         if (browserTts) browserTts.stop();   // [AGENT-EXP] 🗣
@@ -2498,7 +2526,10 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
     }
 
     if (msg.action === 'TTS_RESUME') {   // [AGENT-EXP] 2026-12-27: film ruszył albo się skończył → zaległe zdania; drop = wczytano inny film
-        if (String(msg.tab) === lastPlayTab) holdOff(msg.drop);
+        if (String(msg.tab) === lastPlayTab) {
+            holdOff(msg.drop);
+            if (msg.drop && doczytaj) { dropTabItems(lastPlayTab); if (browserTts) browserTts.release(true); }   // bez hold holdOff nic nie wyrzuca
+        }
         sendResponse({ status: 'ok' });
         return true;
     }
@@ -2507,7 +2538,7 @@ function ttsMainHandler(msg, _sender, sendResponse) {   // [AGENT-EXP] nazwany �
         // [FIX 2026-11-02] czyszczenie z karty, która teraz NIE czyta (np. przewinięcie / koniec filmu w tle) — pomijamy
         if (msg.tab != null && lastPlayTab && String(msg.tab) !== lastPlayTab) { dropTabItems(msg.tab); sendResponse({ status: 'other_tab' }); return true; }
         // [AGENT-EXP] 2026-10-22: pauza filmu przy „Czytaj zawsze do końca” — lektor dokańcza bieżące zdanie
-        if (readToEnd && msg.reason === 'pause' && softStop()) { sendResponse({ status: 'finishing' }); return true; }
+        if ((readToEnd || doczytaj) && msg.reason === 'pause' && softStop()) { sendResponse({ status: 'finishing' }); return true; }
         liveGen++;   // [FIX 2026-11-02] kwestie liczone teraz (każdy silnik) nie wejdą już do kolejki
         stLiveGen++;   // [VOX] Supertonic: kwestie liczone „na teraz” już nie wejdą do kolejki
         if (browserTts) browserTts.stop();   // [AGENT-EXP] 🗣

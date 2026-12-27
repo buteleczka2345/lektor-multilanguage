@@ -178,7 +178,8 @@ async function createGpuSlot() {
     // na Windows często daje zintegrowaną, chyba że start z --force_high_performance_gpu
     // (instrukcja: supertonic/GPU-NVIDIA-instrukcja.txt). Status pokazuje, którą kartę dostaliśmy.
     const powerPreference = backend === 'igpu' ? 'low-power' : 'high-performance';
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference });
+    // [AGENT-EXP] 2026-12-27: na Windows Chrome ignoruje powerPreference i wpisuje ostrzeżenie do błędów rozszerzenia (crbug 369219127)
+    const adapter = await navigator.gpu.requestAdapter(/Windows/.test(navigator.userAgent) ? {} : { powerPreference });
     if (!adapter) throw new Error('WebGPU nie znalazło karty graficznej');
     const ortEntry = loadOrtAll(powerPreference);   // [AGENT-EXP] 2026-10-24: kopia ONNX Runtime tej karty
     const ns = await ortEntry.promise;

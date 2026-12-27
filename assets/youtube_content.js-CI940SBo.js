@@ -207,7 +207,7 @@ if (!('__lektorBufPauza' in window)) {
     function opt(k, dflt) {
         try { var v = window.__LivedubOpts && window.__LivedubOpts.get(k); return v === undefined ? dflt : v; } catch (e) { return dflt; }
     }
-    var optPolishVideo = false, optPolishDub = false, optPolishVideoId = '', optPolishAt = 0;   // wynik z bridge'a: film mówi w języku lektora / to dubbing
+    var optPolishVideo = false, optPolishDub = false, optPolishVideoId = '', optPolishAt = 0, optPolishVol = 0;   // wynik z bridge'a: film mówi w języku lektora / to dubbing
     function optAsleepNow() { try { return !!(window.__LivedubOpts && window.__LivedubOpts.asleep()); } catch (e) { return false; } }
     function optApplyAsleep() {            // białe/czarne listy domen: na "uśpionej" domenie lektor milczy
         try { if (optAsleepNow() && enabled) { enabled = false; stopSpeechSilently(); } } catch (e) {}
@@ -337,13 +337,13 @@ if (!('__lektorBufPauza' in window)) {
         video = document.querySelector('video.html5-main-video') || document.querySelector('video');
         if (video) {
             video.addEventListener('seeked', function () { ttResync = true; ttSpoken.length = 0; playingIds.clear(); try { filePlayed.clear(); } catch (e) {} stopSpeechSilently('seek'); });   // [AGENT-EXP] cofnięcie → plik czytany jeszcze raz; 2026-10-28 'seek' = bez podgłaśniania
-            video.addEventListener('pause', function () { if (window.__LektorSched.paused(video)) return; filePausedAt = video.currentTime * 1000; if (!opt('readToEnd', false)) ttSpoken.length = 0; stopSpeechSilently('pause'); });   // [FIX 2026-11-02] filePausedAt   // [AGENT-EXP] 2026-10-26: przerwane zdanie po wznowieniu czytane od nowa // OPTIONS-PAGE: pauza od lektora nie kasuje bufora; [AGENT-EXP] 2026-10-22 'pause' → przy „Czytaj zawsze do końca” lektor dokańcza zdanie
+            video.addEventListener('pause', function () { if (window.__LektorSched.paused(video)) return; filePausedAt = video.currentTime * 1000; if (!window.__LektorSched.readToEndOn()) ttSpoken.length = 0; stopSpeechSilently('pause'); });   // [FIX 2026-11-02] filePausedAt   // [AGENT-EXP] 2026-10-26: przerwane zdanie po wznowieniu czytane od nowa // OPTIONS-PAGE: pauza od lektora nie kasuje bufora; [AGENT-EXP] 2026-10-22 'pause' → przy „Czytaj zawsze do końca” lektor dokańcza zdanie
             video.addEventListener('play', function () {
                 if (window.__LektorSched.ownPlay()) return;   // film ruszył sam po zdaniu lektora
                 ttResync = true;
                 // [FIX 2026-11-02] plik napisów: kwestia przerwana pauzą — od początku (oś czasu robi to przez ttResync)
                 var at = filePausedAt; filePausedAt = -1;
-                if (fileSubs.length && !opt('readToEnd', false)) { try { window.__LektorSched.rearmAfterPause(fileSubs, filePlayed, null, at, video.currentTime * 1000, getOff()); } catch (e) {} }
+                if (fileSubs.length && !window.__LektorSched.readToEndOn()) { try { window.__LektorSched.rearmAfterPause(fileSubs, filePlayed, null, at, video.currentTime * 1000, getOff()); } catch (e) {} }
             });
             video.addEventListener('volumechange', function () {
                 // Nie walczymy z suwakiem usera: dokrecanie max raz na 2 s.
@@ -403,8 +403,11 @@ if (!('__lektorBufPauza' in window)) {
         if (savedVolume !== null) { setV(v, savedVolume); savedVolume = null; return; }
         // [FIX 2026-11-16] Brak zapisanej głośności, a film stoi dokładnie na poziomie duckingu — oddajemy pełną głośność.
         var LS = window.__LektorSched;
-        if (!IS_EMBED && LS && LS.duckWhileOn && LS.duckWhileOn() && duckLevel >= 5 && v.volume > 0
-            && Math.abs(v.volume - duckLevel / 100) <= 0.02) setV(v, 1);
+        // [AGENT-EXP] 2026-12-27: __mlVolNow, nie v.volume — drugie wywołanie na początku płynnego powrotu (np. do 60%) przestawiało go na 100%.
+        // Film w języku lektora: lektor milczy, więc także przy stałym ściszaniu.
+        var now = __mlVolNow(v);
+        if (!IS_EMBED && LS && LS.duckWhileOn && (LS.duckWhileOn() || isPolishVideo()) && duckLevel >= 5 && now > 0
+            && Math.abs(now - duckLevel / 100) <= 0.02) setV(v, 1);
     }   // [AGENT-EXP] 2026-10-20: + pamięć
     try { window.__LektorSched.onDuck(function () { if (enabled) applyDuck(); }, function () { if (!IS_EMBED) restoreVolume(); }); } catch (e) {}   // [FIX 2026-11-02] 🔉
 
@@ -1482,10 +1485,19 @@ if (!('__lektorBufPauza' in window)) {
     function optCheckPolish(vid) {
         if (IS_EMBED) return;
         var teraz = Date.now();
-        if (optPolishVideoId !== vid) { optPolishVideoId = vid; optPolishVideo = optPolishDub = false; optPolishAt = 0; }
+        if (optPolishVideoId !== vid) { optPolishVideoId = vid; optPolishVideo = optPolishDub = false; optPolishAt = optPolishVol = 0; }
         if (teraz - optPolishAt < 2000) return;
         optPolishAt = teraz;
-        try { bridgeCall('meta', {}, function (r) { if (r && r.ok && optPolishVideoId === vid && r.videoId === vid) { optPolishVideo = !!r.jezyk; optPolishDub = !!r.dub; } }); } catch (e) {}
+        try { bridgeCall('meta', {}, function (r) { if (r && r.ok && optPolishVideoId === vid && r.videoId === vid) { optPolishVideo = !!r.jezyk; optPolishDub = !!r.dub; polishVolume(); } }); } catch (e) {}
+    }
+    // [AGENT-EXP] 2026-12-27: YouTube zapamiętuje ściszony poziom i startuje na nim następny film; w języku lektora nikt go nie podnosił.
+    // Tylko dwa pierwsze sprawdzenia grającego filmu (~4 s) — potem ściszenie do tego poziomu to decyzja użytkownika.
+    function polishVolume() {
+        if (!isPolishVideo()) { optPolishVol = 0; return; }
+        var v = getVideo();
+        if (!enabled || !duckReady || fileSubs.length || !v || v.paused || optPolishVol >= 2) return;
+        optPolishVol++;
+        restoreVolume();
     }
     // ===== Pamięć napisów (90 dni, service worker → IndexedDB) =====
     // Po powrocie do filmu napisy (już po polsku) biorą się z pamięci — bez pobierania i tłumaczenia.

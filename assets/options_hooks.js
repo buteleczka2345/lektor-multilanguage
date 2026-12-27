@@ -10,6 +10,7 @@
     var DEF = {
         singleTabMode: true,          // tylko jedna karta naraz (pilnuje background.js: jednaKarta)
         autoMuteHidden: true,         // wyciszaj kartę w tle
+        pauzaDoczytaj: false,         // [AGENT-EXP] 2026-12-27: po pauzie filmu lektor czyta zaległe zdania
         readToEnd: false,             // [AGENT-EXP] 2026-10-22: lektor czyta zawsze do końca (bez pomijania, pauza dokańcza zdanie)
         detectYTPolish: true,         // wyłącz przy dubbingu w języku lektora
         detectYTPolishChannel: true,  // wyłącz na filmach w języku lektora

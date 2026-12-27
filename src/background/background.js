@@ -291,6 +291,13 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
     if (!Number.isInteger(tab)) return;
     try { chrome.tabs.sendMessage(tab, { action: 'TTS_SPEAK' }, () => { void chrome.runtime.lastError; }); } catch (e) {}
 });
+// [AGENT-EXP] 2026-12-27: 🐢 tempo filmu na czas kwestii → jej karta (slowVideo, lektor_scheduler.js)
+chrome.runtime.onMessage.addListener((msg, sender) => {
+    if (!msg || msg.action !== 'TTS_FILM_TEMPO' || (sender && sender.tab)) return;
+    const tab = Number(msg.tab);
+    if (!Number.isInteger(tab)) return;
+    try { chrome.tabs.sendMessage(tab, { action: 'TTS_FILM_TEMPO', tempo: msg.tempo }, () => { void chrome.runtime.lastError; }); } catch (e) {}
+});
 
 // ENERGIA: dokument lektora (offscreen) NIE startuje razem z przeglądarką — tworzy go dopiero
 // pierwsza kwestia do przeczytania (callOffscreen → ensureOffscreen). Bez lektora nic nie działa w tle.
@@ -395,12 +402,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.action === 'GET_TTS_SETTINGS') {
         // [AGENT-EXP] 2026-10-16 — przekazuje wybór Sherpa/Matcha do dokumentu offscreen.
         // [AGENT-EXP] Przekaż wybór silnika i lokalnych głosów także przy starcie dokumentu offscreen.
-        chrome.storage.local.get(['lektorLang', 'tempoMode', 'tempoMin', 'tempoMax', 'autoCatchup', 'readToEnd', 'compressor', 'liveBufTTLDays', 'pamiecNagranOn', 'ttsVolume', 'piperSpeed', 'offlineVoice', 'customVoice', 'builtinVoiceRemoved', 'censorEnabled', 'censorMode', 'censorCustomWords', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'phononVoice', 'neuttsVoice', 'matchaVoice', 'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'serverUrl', 'serverVoice', 'pronDict', 'pronOn', 'shortenLong'], (items) => {
+        chrome.storage.local.get(['lektorLang', 'tempoMode', 'tempoMin', 'tempoMax', 'autoCatchup', 'slowVideo', 'slowVideoDo', 'readToEnd', 'pauzaDoczytaj', 'compressor', 'liveBufTTLDays', 'pamiecNagranOn', 'ttsVolume', 'piperSpeed', 'offlineVoice', 'customVoice', 'builtinVoiceRemoved', 'censorEnabled', 'censorMode', 'censorCustomWords', 'ttsEngine', 'tts2Voice', 'audio8Voice', 'pocketVoice', 'omnivoiceVoice', 'kokoroVoice', 'phononVoice', 'neuttsVoice', 'matchaVoice', 'supertonicVoice', 'supertonicSteps', 'engineBackend', 'browserVoice', 'serverUrl', 'serverVoice', 'pronDict', 'pronOn', 'shortenLong'], (items) => {
             sendResponse({
                 settings: {
                     tempoMode: ['A', 'B', 'C'].indexOf(items.tempoMode) >= 0 ? items.tempoMode : 'C', // OPTIONS-PAGE; [AGENT-EXP] 2026-12-05 domyślnie C
                     tempoMin: Number(items.tempoMin) || 1, tempoMax: Number(items.tempoMax) || 1.5,   // [AGENT-EXP] 2026-12-05 suwaki tempa
                     autoCatchup: items.autoCatchup === undefined ? true : !!items.autoCatchup,
+                    slowVideo: !!items.slowVideo, slowVideoDo: items.slowVideoDo,   // [AGENT-EXP] 2026-12-27: 🐢 zwalnianie filmu
+                    pauzaDoczytaj: !!items.pauzaDoczytaj,   // [AGENT-EXP] 2026-12-27
                     readToEnd: !!items.readToEnd,   // [AGENT-EXP] 2026-10-22: czytaj zawsze do końca
                     compressor: !!items.compressor,
                     liveBufTTLDays: Number(items.liveBufTTLDays) || 0,
@@ -447,6 +456,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
     if (changes.tempoMin) patch.tempoMin = changes.tempoMin.newValue;   // [AGENT-EXP] 2026-12-05
     if (changes.tempoMax) patch.tempoMax = changes.tempoMax.newValue;
     if (changes.autoCatchup) patch.autoCatchup = changes.autoCatchup.newValue;
+    if (changes.slowVideo) patch.slowVideo = !!changes.slowVideo.newValue;   // [AGENT-EXP] 2026-12-27
+    if (changes.slowVideoDo) patch.slowVideoDo = changes.slowVideoDo.newValue || 0.75;
+    if (changes.pauzaDoczytaj) patch.pauzaDoczytaj = !!changes.pauzaDoczytaj.newValue;   // [AGENT-EXP] 2026-12-27
     if (changes.readToEnd) patch.readToEnd = changes.readToEnd.newValue;   // [AGENT-EXP] 2026-10-22
     if (changes.compressor) patch.compressor = changes.compressor.newValue;
     if (changes.liveBufTTLDays) patch.liveBufTTLDays = changes.liveBufTTLDays.newValue;

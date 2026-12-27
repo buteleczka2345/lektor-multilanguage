@@ -91,6 +91,49 @@
             if (readToEndOn()) send({ action: 'TTS_RESUME', drop: typ === 'emptied' });
         }, true);
     });
+    // [AGENT-EXP] 2026-12-27: 🐢 „Zwalniaj film przy długich kwestiach” (slowVideo, domyślnie wył.): offscreen przy każdej kwestii przysyła
+    // tempo filmu (1 = zwykłe, najmniej wg suwaka slowVideoDo), liczone w dopasujTempo. Prędkość użytkownika wraca po końcu mowy, pauzie i przewinięciu.
+    var zwalniaj = false, zwFilm = null, zwol = null, zwolT = 0;   // zwFilm: film ostatniej kwestii; zwol: { v, user, moje } — film zwolniony teraz
+    try {
+        chrome.storage.local.get('slowVideo', function (r) { zwalniaj = !!(r && r.slowVideo); });
+        chrome.storage.onChanged.addListener(function (ch, a) {
+            if (a !== 'local') return;
+            if (ch.slowVideo) zwalniaj = !!ch.slowVideo.newValue;
+            if (!zwalniaj || (ch.enabled && ch.enabled.newValue === false)) tempoWraca();
+        });
+        chrome.runtime.onMessage.addListener(function (msg) {
+            if (!msg) return;
+            if (msg.action === 'TTS_FILM_TEMPO') zwolnijFilm(Number(msg.tempo));
+            else if (msg.action === 'TTS_QUEUE_IDLE') tempoWraca();
+        });
+    } catch (e) {}
+    function zwolnijFilm(t) {
+        var v = zwFilm;
+        if (!zwalniaj || !(t > 0 && t < 1) || !v || v.paused || !v.isConnected || !isFinite(v.duration)) { tempoWraca(); return; }   // duration ∞ = transmisja na żywo
+        if (zwol && zwol.v !== v) tempoWraca();
+        if (!zwol) zwol = { v: v, user: v.playbackRate, moje: 0, znowu: 0 };
+        try { v.playbackRate = zwol.user * t; } catch (e) {}
+        zwol.moje = v.playbackRate;
+        clearTimeout(zwolT);
+        zwolT = setTimeout(tempoWraca, 30000);   // zgubiony koniec mowy nie zostawia filmu zwolnionego
+    }
+    function tempoWraca() {
+        var z = zwol;
+        if (!z) return;
+        zwol = null;
+        clearTimeout(zwolT);
+        if (z.v.playbackRate === z.moje) z.v.playbackRate = z.user;
+    }
+    ['ratechange', 'pause', 'seeking', 'ended', 'emptied'].forEach(function (typ) {
+        document.addEventListener(typ, function (e) {
+            if (!zwol || e.target !== zwol.v) return;
+            if (typ !== 'ratechange') tempoWraca();
+            // [AGENT-EXP] 2026-12-27: wtyczki do prędkości (Global Speed) co sekundę ustawiają swoją od nowa — wraca dokładnie prędkość sprzed zwolnienia,
+            // więc zwalniamy jeszcze raz; częściej niż co 0,5 s się nie spieramy
+            else if (zwol.v.playbackRate === zwol.user && Date.now() - zwol.znowu > 500) { zwol.znowu = Date.now(); zwol.v.playbackRate = zwol.moje; }
+            else if (zwol.v.playbackRate !== zwol.moje) { zwol = null; clearTimeout(zwolT); }   // prędkość zmienił użytkownik — jego zostaje
+        }, true);
+    });
     // Czytamy tylko, gdy film gra na widocznej karcie (w tle i w pauzie — wyłącznie nagrywanie do przodu).
     function canPlay(video) { return !!video && !video.paused && visibleOrBg(); }
 
@@ -133,6 +176,7 @@
         }
         var list = cfg.list || [], now = cfg.nowMs, off = cfg.off || 0, look = Math.max(0, cfg.lookaheadMs || 0);
         var budget = cfg.budget || 0, pre = cfg.preroll || 0, rate = cfg.rate > 0 ? cfg.rate : 1;
+        if (zwol) rate = zwol.user;   // [AGENT-EXP] 2026-12-27: okno kwestii i tempo głosu z prędkości użytkownika, nie ze zwolnionej
         for (var i = 0; i < list.length; i++) {
             var c = list[i];
             if (!c) continue;
@@ -154,6 +198,7 @@
             if (cfg.canPlay && !cfg.played.has(key) && now >= st - pre && now < en) {
                 cfg.played.add(key);
                 if (cfg.onPlay && cfg.onPlay(c, i) === false) continue;
+                zwFilm = cfg.video || null;
                 pauseFor(cfg.video);
                 send(withExtra({ action: 'TTS_PLAY', id: id, text: c.text, durationMs: c.endMs - c.startMs,
                     startMs: st, endMs: en, rate: rate, slotMs: slotMs(list, i, now, off, rate) }, cfg.extra));
@@ -180,7 +225,7 @@
         return n;
     }
     function readToEndOn() {
-        try { return !!(window.__LivedubOpts && window.__LivedubOpts.get('readToEnd')); } catch (e) { return false; }
+        try { var O = window.__LivedubOpts; return !!O && !!(O.get('readToEnd') || O.get('pauzaDoczytaj')); } catch (e) { return false; }
     }
 
     // [FIX 2026-11-02] „Czytam z: …” — skąd lektor bierze tekst w tej ramce (pasek 📊, arkusz ⚙, popup).

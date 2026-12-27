@@ -556,6 +556,9 @@ self.ML_I18N_EN = {
     "Wyłączone = lektor czyta dalej w tle, na każdej stronie. Kliknięcie w inne okno go nie ucisza, dopóki film widać na ekranie.": "Off = the narrator keeps reading in the background, on every site. Clicking another window does not silence the narrator as long as the video is visible on the screen.",
     "Pauzuj film razem z lektorem": "Pause the video together with the narrator",
     "Film czeka, aż lektor skończy zdanie. Działa na każdej stronie.": "The video waits until the narrator finishes the sentence. Works on every site.",
+    "Po pauzie doczytaj zaległe": "Finish waiting sentences after a pause",   // [AGENT-EXP] 2026-12-27
+    "Lektor został w tyle? Zatrzymaj film, a przeczyta zaległe zdania i zamilknie.": "Has the narrator fallen behind? Pause the video: it reads the waiting sentences and then goes quiet.",
+    "Czyta do miejsca, w którym stoi film; potem sam puszczasz film i ruszacie równo. Włączone = lektor nie pomija też spóźnionych zdań. Przewinięcie filmu ucina czytanie od razu.": "It reads up to the point where the video is paused; then you resume the video yourself and both start together. When on, the narrator also does not skip late sentences. Jumping to another place in the video stops the reading at once.",
     "Czytaj zawsze do końca": "Always read to the end",   // [AGENT-EXP] 2026-10-22
     "Lektor nie pomija zdań i nie ucina ich, gdy zatrzymasz film.": "The narrator does not skip sentences or cut them off when you pause the video.",
     "Po pauzie kończy bieżące zdanie, a zaległe czyta po wznowieniu filmu. Przy gęstych napisach może zostawać w tyle za filmem. Przewinięcie filmu ucina czytanie od razu.": "When you pause the video, the narrator finishes the current sentence and reads the waiting ones after you resume it. With dense subtitles the narrator may fall behind the video. Jumping to another place in the video stops the reading at once.",
@@ -1656,6 +1659,11 @@ self.ML_I18N_EN = {
     "🐇 Najszybciej": "🐇 Fastest",
     "Lektor nigdy nie mówi szybciej — dotyczy prędkości z popupu, przyspieszonego filmu i auto-nadrabiania.": "The narrator never speaks faster — applies to the popup speed, a sped-up video and auto catch-up.",
     "Przyspiesza (do limitu „Najszybciej” z Ustawień → Tempo), gdy kwestia nie mieści się w czasie albo w kolejce czekają następne": "Speeds up (up to the “Fastest” limit in Settings → Tempo) when a line does not fit in its time or more lines are waiting",
+    // [AGENT-EXP] 2026-12-27
+    "Zwalniaj film przy długich kwestiach": "Slow the video down for long lines",
+    "🎬 Film zwalnia najwolniej do": "🎬 Slowest video speed",
+    "Dla opcji „Zwalniaj film przy długich kwestiach” (włączasz ją w popupie, przy prędkości lektora). Przy 1× film oglądany na 2× zwolni najwyżej do normalnej prędkości, a oglądany na 1× nie zwolni wcale. Zwalnia tylko tyle, ile trzeba.": "For the option “Slow the video down for long lines” (turn it on in the popup, next to the narrator speed). At 1×, a video watched at 2× slows to normal speed at most, and one watched at 1× does not slow at all. It only slows as much as needed.",
+    "Gdy zdanie lektora jest dłuższe niż czas na nie, film zwalnia i zaraz wraca do Twojej prędkości. Lektor nie musi tak przyspieszać. Jak mocno zwalnia, ustawisz w Ustawieniach → Tempo.": "When the narrator's line is longer than its time, the video slows down and then returns to your speed. The narrator does not have to speed up as much. Set how much in Settings → Tempo.",
     "Auto-nadrabianie (do limitu z Ustawień, gdy kwestia nie mieści się w czasie)": "Auto catch-up (up to the limit in Settings when a line does not fit in its time)",
     "Szuka napisów na stronie: po kliknięciu w popupie, a na zapamiętanych stronach sam. „Pokazuj GUI Łowcy (przycisk CC)” przełączasz w popupie, w karcie Łowcy.": "Finds subtitles on the page: after a click in the popup, and by itself on remembered sites. Switch “Show the hunter UI (CC button)” in the popup, in the hunter card.",
     // [FIX 2026-11-02]
@@ -1871,7 +1879,7 @@ self.ML_I18N_EN = {
     "⛔ Nie udało się zmienić języka:": "⛔ Could not change the language:",
     "⚠ Ten język nie ma jeszcze głosu. Pobierz jeden z listy: zakładka „Głosy” → „Języki świata”.": "⚠ This language has no voice yet. Download one: “Voices” tab → “World languages”.",
     "Dla tego języka nie ma tu głosu do pobrania — wybierz silnik „Głos przeglądarki”.": "There is no voice to download for this language — choose the “Browser voice” engine.",
-    "Supertonic 🌐). Widać głosy w języku lektora; inny język wpisz w pole wyżej.": "Supertonic 🌐). Showing voices in the narrator language; type another language in the box above.",
+    "głosów (~1100 języków MMS, Piper, Matcha, Supertonic, Kokoro, Kitten, MeloTTS, Africa TTS). Widać głosy w języku lektora; inny język wpisz w pole wyżej.": "voices (~1100 languages: MMS, Piper, Matcha, Supertonic, Kokoro, Kitten, MeloTTS, Africa TTS). Showing voices in the narrator language; type another language in the box above.",
     "Dla tego języka nie ma jeszcze gotowej listy przekleństw — wpisz własne słowa po przecinku.": "There is no built-in profanity list for this language yet — enter your own words, separated by commas.",
     "✓ Cenzor wycina przekleństwa w języku lektora + Twoje własne słowa.": "✓ The filter removes swear words in the narrator language + your own words.",
     "✓ Cenzor dla języka lektora:": "✓ Filter for the narrator language:",
