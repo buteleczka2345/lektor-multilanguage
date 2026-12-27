@@ -538,8 +538,8 @@ if (!('__lektorBufPauza' in window)) {
                 var act = activeSrcKey ? subSources[activeSrcKey] : null;
                 if (v && act) {
                     var nowMs = v.currentTime * 1000;
-                    for (var i = 0; i < act.cues.length; i++) {
-                        var c = act.cues[i];
+                    for (var i = 0; i < subtitles.length; i++) {   // [AGENT-EXP] 2026-12-27: czytana lista, nie surowy plik (zdania mają inne id)
+                        var c = subtitles[i];
                         if (nowMs >= c.startMs - 500 && nowMs <= c.endMs + 500) played.add(c.id);
                     }
                 }
@@ -924,7 +924,7 @@ if (!('__lektorBufPauza' in window)) {
         var s = key ? subSources[key] : null;
         if (hard) { try { var pv0 = getVideo(); console.log('[Multilektor] lektor czyta teraz plik ' + (s ? s.key + ' (' + s.cues.length + ' kwestii)' : '— brak') + (activeSrcKey && activeSrcKey !== key ? ', wcześniej ' + activeSrcKey : '') + (pv0 ? ', film ' + msTxt(pv0.currentTime * 1000) : '')); } catch (e) {} }   // [AGENT-EXP] 2026-11-29
         activeSrcKey = s ? s.key : null;
-        subtitles = s ? s.cues.slice() : [];
+        subtitles = s ? window.__LektorSched.zdania(s.cues).slice() : [];   // [AGENT-EXP] 2026-12-27
         panelStatus(subtitles.length ? 'Napisy Netflix: ' + subtitles.length + ' kwestii' : '');   // [AGENT-EXP] 2026-11-26
         // [AGENT-EXP] 2026-11-17] Plik należy do TEGO odcinka, w którym lektor go czyta. Netflix pobiera napisy
         // nowego odcinka jeszcze przed zmianą adresu — tagowanie przy pobraniu dawało cenzorowi stary odcinek
@@ -955,7 +955,8 @@ if (!('__lektorBufPauza' in window)) {
     }
     function postCuesToCensor(force) {
         try {
-            var list = subtitles || [];
+            var akt = !fileMode && activeSrcKey ? subSources[activeSrcKey] : null;   // [AGENT-EXP] 2026-12-27: surowe kwestie, nie sklejone zdania — dokładniejsze czasy
+            var list = (akt && akt.cues) || subtitles || [];
             if (!list.length) {
                 // zmiana odcinka: wyczyść cenzorowi stary plik, żeby nie ciął według poprzedniego odcinka
                 if (force) window.postMessage({ __lektorCenzor: 'cues', key: 'lektor-netflix', ep: '', cues: [] }, location.origin);
@@ -1134,6 +1135,7 @@ if (!('__lektorBufPauza' in window)) {
                     if (!t || (window.__LIVEDUB_IS_BLOCKED__ && window.__LIVEDUB_IS_BLOCKED__(t))) return null;
                     return t ? { id: 'file_' + i, text: t, startMs: c.startMs, endMs: c.endMs, words: t.split(/\s+/).length } : null;
                 }).filter(Boolean);
+                subtitles = window.__LektorSched.zdania(subtitles);   // [AGENT-EXP] 2026-12-27
                 panelStatus(fileSrcName + ': ' + subtitles.length + ' kwestii');   // [AGENT-EXP] 2026-11-26
                 spokenWords = 0;
                 recentSpoken.length = 0;

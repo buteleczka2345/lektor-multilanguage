@@ -36,6 +36,10 @@
         aiModel: 'gpt-oss-20b-free',
         uiScale: 100,                 // skala panelu w %
         captionOverlay: false,        // nakładka z czytanym tekstem
+        captionOriginal: false,       // [AGENT-EXP] 2026-12-27: oryginał pod tłumaczeniem w nakładce
+        captionBlok: true,            // kilka sąsiednich zdań naraz w nakładce (lektor_scheduler.js: blok)
+        captionSize: 100,             // rozmiar liter nakładki w %
+        czytajZdania: false,          // [AGENT-EXP] 2026-12-27: gotowe napisy sklejane w całe zdania (lektor_scheduler.js: zdania)
         domainListsOn: true,          // [FIX 2026-11-02] 📋 lektor tylko na domenach z białej listy (domyślnie WŁ.)
         domainWhitelist: '',
         domainBlacklist: '',

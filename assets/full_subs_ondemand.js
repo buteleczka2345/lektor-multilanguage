@@ -68,16 +68,33 @@ if (!('__lektorBufPauza' in window)) {
         }
         return (a + ' ' + b).replace(/\s+/g, ' ').trim();
     }
+    // [AGENT-EXP] 2026-12-27: automatyczne napisy często nie mają kropek, a nowe zdanie widać po dużej literze. Zwraca funkcję: czy kwestia t zaczyna nowe zdanie.
+    // Imię („John”) i angielskie „I” też są z dużej, więc liczy się tylko słowo, które w tych napisach jest także z małej. Gdy prawie każda linijka
+    // zaczyna się dużą literą, duża litera nic nie znaczy.
+    function zdDuze(list, field) {
+        var male = new Set(), lc = 0, uc = 0, p = '';
+        (list || []).forEach(function (c) {
+            var t = zdPlain(c && c[field]);
+            (t.match(/[\p{L}\p{M}'’]+/gu) || []).forEach(function (w) { if (/^\p{Ll}/u.test(w)) male.add(w); });
+            if (p && !zdEnds(p)) { if (/^\p{Ll}/u.test(t)) lc++; else if (/^\p{Lu}/u.test(t)) uc++; }
+            p = t;
+        });
+        if (lc < (lc + uc) * 0.2 || !lc) return function () { return false; };
+        return function (t) {
+            var w = (/^["'“„«]*(\p{Lu}[\p{L}\p{M}'’]*)/u.exec(zdPlain(t)) || [])[1];
+            return !!w && male.has(w.toLowerCase());
+        };
+    }
     // Lista {startMs, endMs, [field]} → nowa lista zdań {startMs, endMs, [field]}; wejście bez zmian.
     function zdMerge(list, field) {
         if (!zdOn || !list || list.length < 2) return list;
         field = field || 'text';
-        var out = [], g = null;
+        var out = [], g = null, duze = zdDuze(list, field);
         for (var i = 0; i < list.length; i++) {
             var c = list[i], t = String((c && c[field]) || '').replace(/\s+/g, ' ').trim();
             if (!t) continue;
             var st = +c.startMs || 0, en = Math.max(+c.endMs || 0, st + 400);
-            if (g && en - g.startMs <= ZD_MAX_MS && zdContinues(g[field], t, st - g.endMs)) {
+            if (g && en - g.startMs <= ZD_MAX_MS && !duze(t) && zdContinues(g[field], t, st - g.endMs)) {
                 g[field] = zdJoin(g[field], t);
                 g.endMs = Math.max(g.endMs, en);
                 continue;
@@ -348,6 +365,7 @@ if (!('__lektorBufPauza' in window)) {
     var fsSrcSent = -1;   // [FIX 2026-11-02] „czytam z: …”
     function startOwnLoop() {
         stopLoop();
+        var lista = null, listaZ = null;
         loopTimer = setInterval(function () {
             if (!enabled || !items || !video) return;
             // [AGENT-EXP] 2026-11-06: lektor (dom_content) doszedł już na tej stronie (np. po zapamiętaniu strony)
@@ -367,9 +385,10 @@ if (!('__lektorBufPauza' in window)) {
             lastNow = now;
             // [FIX 2026-11-02] wspólny harmonogram (assets/lektor_scheduler.js) — ta sama logika co YouTube / Netflix / strony DOM
             var S = window.__LektorSched;
+            if (listaZ !== items) { listaZ = items; lista = S.zdania(items); }   // [AGENT-EXP] 2026-12-27
             if (fsSrcSent !== items.length) { fsSrcSent = items.length; S.setSource('całe napisy (na żądanie)', items.length); }
             S.tick({
-                list: items, nowMs: now, off: 0, rate: video.playbackRate || 1, lookaheadMs: LOOKAHEAD,
+                list: lista, nowMs: now, off: 0, rate: video.playbackRate || 1, lookaheadMs: LOOKAHEAD,
                 budget: S.budgetFor(video), canPlay: S.canPlay(video), preloaded: preloaded, played: played,
                 keyOf: function (c, i) { return i; }, video: video,
                 onPlay: function () { applyDuck(); },

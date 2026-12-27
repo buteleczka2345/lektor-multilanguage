@@ -197,6 +197,7 @@
             }
             if (cfg.canPlay && !cfg.played.has(key) && now >= st - pre && now < en) {
                 cfg.played.add(key);
+                teraz = { list: list, i: i, off: off, v: cfg.video };
                 if (cfg.onPlay && cfg.onPlay(c, i) === false) continue;
                 zwFilm = cfg.video || null;
                 pauseFor(cfg.video);
@@ -363,7 +364,122 @@
     var IS_PRIME = /(^|\.)(primevideo|amazon)\.com$/.test(location.hostname);
     function film(cur) { return wybierzFilm(IS_PRIME, cur); }
 
+    // [AGENT-EXP] 2026-12-27: „Czytaj całymi zdaniami” (czytajZdania): gotowe napisy w języku lektora też sklejane w zdania. Tłumaczone skleja zdMerge skryptów
+    // stron przed tłumaczeniem, więc lista z tłumaczeniem (text ≠ src) albo jeszcze bez tekstu wraca bez zmian. Kopia zdMerge musi być identyczna z pozostałymi.
+    var ZD_MAX_CHARS = 220, ZD_MAX_MS = 12000, ZD_GAP_MS = 1500;
+    var zdOn = true;
+    try {
+        chrome.storage.local.get('extTrJoinSentences', function (r) { if (r && r.extTrJoinSentences === false) zdOn = false; });
+        chrome.storage.onChanged.addListener(function (ch, area) { if (area === 'local' && ch.extTrJoinSentences) zdOn = ch.extTrJoinSentences.newValue !== false; });
+    } catch (e) {}
+    function zdPlain(t) { return String(t || '').replace(/<[^>]*>/g, '').replace(/\{[^}]*\}/g, '').trim(); }
+    // [AGENT-EXP] 2026-12-27: koniec zdania w każdym piśmie (arabskie ؟, hindi ।, ormiańskie ։, greckie ;, 」 po znaku). Japoński, koreański, chiński, tajski itd.
+    // zwykle nie mają kropek, więc tam linijka jest całym zdaniem, chyba że kończy się przecinkiem albo partykułą, po której zdanie idzie dalej.
+    var ZD_KONIEC = /([.!?…。．！？｡♪\])）】］؟۔।॥։።။។\u037e]|\p{Script=Greek};)["'”’»」』】）]*$/u;
+    var ZD_BEZ_KROPEK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]["'”’»」』】）]*$/u;
+    var ZD_DALEJ = /(て|で|に|を|が|は|と|も|へ|や|から|まで|より|けど|けれど|ので|のに|たら|なら)$|(?<=[가-힣])(은|는|을|를|이|가|에|에서|의|와|과|도|로|고|서|면|지만|는데|니까)$/;
+    function zdEnds(t) { t = zdPlain(t); return ZD_KONIEC.test(t) || (ZD_BEZ_KROPEK.test(t) && !ZD_DALEJ.test(t)); }
+    function zdEllipsis(t) { return /(\.\.\.|…)["'”’»]*$/.test(zdPlain(t)); }
+    // nowa osoba („- Hi.”) albo dźwięk / muzyka („[wzdycha]”, „♪”) — od tego nie zaczyna się dalszy ciąg zdania
+    function zdNewSpeaker(t) { return /^[-–—]\s*\S|^[\[(♪（【「『]/.test(zdPlain(t)); }
+    // Czy „next” to dalszy ciąg zdania „cur” (gapMs = przerwa między nimi).
+    function zdContinues(cur, next, gapMs) {
+        var c = zdPlain(cur), n = zdPlain(next);
+        if (!c || !n || zdNewSpeaker(n)) return false;
+        if (/^[-–—]/.test(c) && /\s[-–—]\s*\S/.test(c)) return false;   // „- Hi. - Hello.” — dwie osoby w jednej kwestii
+        var lower = /^(\.\.\.|…)?\s*\p{Ll}/u.test(n);
+        if (zdEnds(c) && !(zdEllipsis(c) && lower)) return false;       // „I was thinking...” + „...maybe” — dalej
+        if (c.length + 1 + n.length > ZD_MAX_CHARS) return false;
+        return gapMs <= (lower ? ZD_GAP_MS * 2 : ZD_GAP_MS);
+    }
+    function zdJoin(a, b) {
+        a = String(a || '').trim(); b = String(b || '').trim();
+        if (!a) return b;
+        if (!b) return a;
+        if (zdEllipsis(a) && /^(\.\.\.|…)/.test(b)) {
+            a = a.replace(/(\.\.\.|…)(["'”’»]*)$/, '$2');
+            b = b.replace(/^(\.\.\.|…)\s*/, '');
+        }
+        return (a + ' ' + b).replace(/\s+/g, ' ').trim();
+    }
+    // [AGENT-EXP] 2026-12-27: automatyczne napisy często nie mają kropek, a nowe zdanie widać po dużej literze. Zwraca funkcję: czy kwestia t zaczyna nowe zdanie.
+    // Imię („John”) i angielskie „I” też są z dużej, więc liczy się tylko słowo, które w tych napisach jest także z małej. Gdy prawie każda linijka
+    // zaczyna się dużą literą, duża litera nic nie znaczy.
+    function zdDuze(list, field) {
+        var male = new Set(), lc = 0, uc = 0, p = '';
+        (list || []).forEach(function (c) {
+            var t = zdPlain(c && c[field]);
+            (t.match(/[\p{L}\p{M}'’]+/gu) || []).forEach(function (w) { if (/^\p{Ll}/u.test(w)) male.add(w); });
+            if (p && !zdEnds(p)) { if (/^\p{Ll}/u.test(t)) lc++; else if (/^\p{Lu}/u.test(t)) uc++; }
+            p = t;
+        });
+        if (lc < (lc + uc) * 0.2 || !lc) return function () { return false; };
+        return function (t) {
+            var w = (/^["'“„«]*(\p{Lu}[\p{L}\p{M}'’]*)/u.exec(zdPlain(t)) || [])[1];
+            return !!w && male.has(w.toLowerCase());
+        };
+    }
+    // Lista {startMs, endMs, [field]} → nowa lista zdań {startMs, endMs, [field]}; wejście bez zmian.
+    function zdMerge(list, field) {
+        if (!zdOn || !list || list.length < 2) return list;
+        field = field || 'text';
+        var out = [], g = null, duze = zdDuze(list, field);
+        for (var i = 0; i < list.length; i++) {
+            var c = list[i], t = String((c && c[field]) || '').replace(/\s+/g, ' ').trim();
+            if (!t) continue;
+            var st = +c.startMs || 0, en = Math.max(+c.endMs || 0, st + 400);
+            if (g && en - g.startMs <= ZD_MAX_MS && !duze(t) && zdContinues(g[field], t, st - g.endMs)) {
+                g[field] = zdJoin(g[field], t);
+                g.endMs = Math.max(g.endMs, en);
+                continue;
+            }
+            if (g) out.push(g);
+            g = { startMs: st, endMs: en };
+            g[field] = t;
+        }
+        if (g) out.push(g);
+        if (out.length < list.length) { try { console.log('[Lektor] Całe zdania: ' + list.length + ' kwestii → ' + out.length + ' zdań do tłumaczenia'); } catch (e) {} }
+        return out;
+    }
+    function zdania(list) {
+        var O = window.__LivedubOpts;
+        if (!O || !O.get('czytajZdania') || !list || list.length < 2) return list;
+        if (!list.every(function (c) { return c && c.text && (!c.src || c.src === c.text); })) return list;
+        var bylo = zdOn, m;
+        zdOn = true;   // ta opcja nie zależy od „Tłumacz całe zdania”
+        try { m = zdMerge(list, 'text'); } finally { zdOn = bylo; }
+        return m.map(function (c) { return { id: 'zd_' + c.startMs + '_' + c.endMs, startMs: c.startMs, endMs: c.endMs, src: c.text, text: c.text, words: c.text.split(/\s+/).length }; });
+    }
+
+    // [AGENT-EXP] 2026-12-27: „Kilka zdań naraz” w nakładce (captionBlok): sąsiednie kwestie jako jeden blok, który stoi na ekranie, a lektor czyta każdą w jej
+    // własnym czasie. Blok kończy się na kropce albo przed dużą literą (od 100 znaków), na pauzie w mowie ponad 1,5 s albo na 220 znakach. Długości z oryginału — tłumaczenie dochodzi później.
+    var duzeL = null, duzeN = 0, duzeF = null;   // zdDuze liczone raz na listę
+    var teraz = null;   // ostatnio czytana kwestia: { list, i, off, v }
+    // jedna = sama bieżąca kwestia; doMs = do kiedy (czas filmu) napis ma stać: do następnej kwestii, a przed ciszą ponad 5 s — 1,5 s po ostatniej
+    function blok(text, blocked, jedna) {
+        var l = teraz && teraz.list, c = l && l[teraz.i];
+        if (!c || c.text !== text) return null;   // czytanie na żywo z ekranu
+        var len = function (k) { return String(l[k].src || l[k].text || '').length + 1; };
+        var a = teraz.i, od, n, k;
+        if (duzeL !== l || duzeN !== l.length) { duzeL = l; duzeN = l.length; duzeF = zdDuze(l, l[0].src ? 'src' : 'text'); }
+        while (a > 0 && l[a].startMs - l[a - 1].endMs <= 1500) a--;
+        for (od = k = a, n = 0; k < l.length; k++) {
+            if (k > od && (l[k].startMs - l[k - 1].endMs > 1500 || n + len(k) > 220 || (n >= 100 && (zdEnds(l[k - 1].src || l[k - 1].text) || duzeF(l[k].src || l[k].text))))) {
+                if (k > teraz.i) break;
+                od = k; n = 0;
+            }
+            n += len(k);
+        }
+        if (jedna) { od = teraz.i; k = od + 1; }
+        var kon = l[k - 1].endMs, nast = l[k];
+        var w = l.slice(od, k).filter(function (x) { return x.text && !(blocked && blocked(x.text)); });
+        return { text: w.map(function (x) { return x.text; }).join(' '), src: w.map(function (x) { return x.oryg || (x.src !== x.text && x.src) || ''; }).join(' '), v: teraz.v,
+            odMs: l[od].startMs + teraz.off, doMs: (nast && nast.startMs - kon <= 5000 ? Math.max(kon, nast.startMs) : kon + 1500) + teraz.off };
+    }
+
     window.__LektorSched = {
+        zdania: zdania,
+        blok: blok,
         film: film,
         CPS: CPS, estSpeechMs: estSpeechMs, slotMs: slotMs, budgetFor: budgetFor, canPlay: canPlay, visibleOrBg: visibleOrBg, tick: tick,
         send: send, pauseFor: pauseFor, resumeFilm: resumeFilm, paused: function (v) { return !!v && v === stoi; }, ownPlay: function () { return naszPlay; },

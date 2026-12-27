@@ -74,14 +74,27 @@
     }
 
     // ---- Nakładka: jedno zdanie na filmie. Miejsce = środek w ułamkach ekranu (nakladkaPos), więc pasuje też do pełnego ekranu.
-    var cap = null, pos = { x: 0.5, y: 0.12 }, hideT = 0, drag = null, saidAt = 0;
+    // [AGENT-EXP] 2026-12-27: wygląd jak w AutoDub — żółte tłumaczenie, pod nim biały, mniejszy oryginał; litery zależą od wielkości filmu (captionSize).
+    // pos = null: na dole filmu, dopóki użytkownik jej nie przeciągnie.
+    var cap = null, pos = null, hideT = 0, drag = null, saidAt = 0;
     function hide() { clearTimeout(hideT); if (cap) cap.style.display = 'none'; }
-    function hideIn(ms) { clearTimeout(hideT); hideT = setTimeout(hide, ms); }
+    function hideIn(ms) { clearTimeout(hideT); if (!stoi) hideT = setTimeout(hide, ms); }
+    function filmNaEkranie(W, H) {
+        var v = null, r = null;
+        try { v = window.__LektorSched.film(); r = v && v.getBoundingClientRect(); } catch (e) {}
+        return r && r.width > 100 && r.height > 60 ? r : { left: 0, top: 0, width: W, height: H };
+    }
     function placeCap() {
         if (!cap || !cap.offsetWidth) return;
-        var w = cap.offsetWidth / 2, h = cap.offsetHeight / 2, W = okno().w, H = okno().h;
-        cap.style.left = Math.max(w, Math.min(W - w, pos.x * W)) + 'px';
-        cap.style.top = Math.max(h, Math.min(H - h, pos.y * H)) + 'px';
+        var W = okno().w, H = okno().h, f = filmNaEkranie(W, H);
+        var px = Math.max(12, 16 * Math.min(f.height / 360, f.width / 640) * Math.max(0.5, Math.min(2, (Number(opt('captionSize')) || 100) / 100)));
+        cap.style.maxWidth = Math.min(W, f.width * 0.9) + 'px';
+        cap.style.fontSize = px + 'px';
+        for (var i = 0; i < 2 && cap.offsetHeight > f.height * 0.4; i++) { px = Math.max(12, px * Math.sqrt(f.height * 0.4 / cap.offsetHeight)); cap.style.fontSize = px + 'px'; }   // bardzo długie zdanie nie zasłania filmu
+        var w = cap.offsetWidth / 2, h = cap.offsetHeight / 2;
+        var x = pos ? pos.x * W : f.left + f.width / 2, y = pos ? pos.y * H : f.top + f.height * 0.9 - h;
+        cap.style.left = Math.max(w, Math.min(W - w, x)) + 'px';
+        cap.style.top = Math.max(h, Math.min(H - h, y)) + 'px';
     }
     function host() {   // w pełnym ekranie widać tylko dzieci tego elementu; Shadow DOM jak w lektor_bar.js
         var fe = document.fullscreenElement;
@@ -93,7 +106,7 @@
             cap = document.createElement('div');
             cap.setAttribute('data-lektor-ui', '');   // OCR, cenzor i szukanie napisów mają jej nie czytać
             cap.dir = 'auto';
-            cap.style.cssText = 'position:fixed;z-index:2147483646;transform:translate(-50%,-50%);width:max-content;max-width:60vw;box-sizing:border-box;background:rgba(0,0,0,.72);color:#fff;font:bold 15px Arial,sans-serif;padding:6px 10px;border-radius:5px;text-align:center;cursor:move;white-space:pre-wrap;line-height:1.3;text-shadow:0 1px 2px #000;';
+            cap.style.cssText = 'position:fixed;z-index:2147483646;transform:translate(-50%,-50%);width:max-content;box-sizing:border-box;background:rgba(0,0,0,.72);color:#ffd700;font:bold 15px Arial,sans-serif;padding:.25em .6em;border-radius:5px;text-align:center;cursor:move;white-space:pre-wrap;line-height:1.3;text-shadow:0 1px 2px #000;';
             cap.addEventListener('mousedown', function (e) {
                 if (e.button !== 0) return;
                 var r = cap.getBoundingClientRect();
@@ -107,14 +120,32 @@
         cap.style.display = 'block';
         placeCap();
     }
-    function caption(text) {
+    function czysc(t) { return String(t || '').replace(/\s+/g, ' ').trim(); }
+    // [AGENT-EXP] 2026-12-27: znane całe napisy → napis stoi według czasu filmu, aż zastąpi go następny (jak w AutoDub), a nie do końca mowy
+    var stoi = null, mowi = false;   // stoi: { v, odMs, doMs }
+    setInterval(function () {
+        if (!stoi || !cap || cap.style.display === 'none') return;
+        var t = stoi.v.currentTime * 1000;
+        if (t < stoi.odMs - 1000 || t > stoi.doMs + 5000 || (t > stoi.doMs + 400 && !mowi)) hide();   // przewinięty film albo cisza
+    }, 200);
+    function caption(text, src, blocked) {
         if (!opt('captionOverlay')) return;
+        var bl = opt('captionBlok'), b = window.__LektorSched && window.__LektorSched.blok(text, blocked, !bl);
+        if (b && bl) { text = b.text; src = b.src; }
+        stoi = b && b.v ? b : null;
         saidAt = Date.now();
         var pierwszy = !cap;
         show();
-        cap.textContent = String(text).replace(/\s+/g, ' ').trim();
+        text = czysc(text); src = opt('captionOriginal') ? czysc(src) : '';
+        cap.textContent = text;
+        if (src && src !== text) {
+            var o = document.createElement('div');
+            o.dir = 'auto'; o.style.cssText = 'color:#fff;font-weight:normal;font-size:.85em;';
+            o.textContent = src;
+            cap.appendChild(o);
+        }
         placeCap();
-        hideIn(Math.max(4000, Math.min(9000, cap.textContent.length * 90)));   // zapas, gdyby lektor się nie odezwał; mowa → TTS_SPEAK / TTS_QUEUE_IDLE
+        hideIn(Math.max(4000, Math.min(9000, text.length * 90)));   // zapas, gdyby lektor się nie odezwał; mowa → TTS_SPEAK / TTS_QUEUE_IDLE
         if (pierwszy) chrome.storage.local.get('nakladkaPos', function (r) {
             var p = r && r.nakladkaPos;
             if (p && isFinite(p.x) && isFinite(p.y)) { pos = { x: p.x, y: p.y }; placeCap(); }
@@ -128,15 +159,18 @@
     window.addEventListener('mouseup', function () {
         if (!drag) return;
         drag = null;
+        if (!pos) return;   // sam klik, bez przesunięcia
         pos = { x: parseFloat(cap.style.left) / okno().w, y: parseFloat(cap.style.top) / okno().h };
         try { chrome.storage.local.set({ nakladkaPos: pos }); } catch (e) {}
     }, true);
     window.addEventListener('resize', placeCap);
+    if (window.__LivedubOpts) window.__LivedubOpts.onChange(placeCap);   // suwak rozmiaru
     document.addEventListener('fullscreenchange', function () { if (cap && cap.style.display !== 'none') show(); });
     try {
         chrome.runtime.onMessage.addListener(function (m) {
             if (!m || !cap) return;
-            if (m.action === 'TTS_SPEAK' && opt('captionOverlay') && Date.now() - saidAt < 15000) { show(); hideIn(20000); }   // 20 s: zgubiony koniec mowy
+            if (m.action === 'TTS_SPEAK') mowi = true; else if (m.action === 'TTS_QUEUE_IDLE') mowi = false;
+            if (m.action === 'TTS_SPEAK' && !stoi && opt('captionOverlay') && Date.now() - saidAt < 15000) { show(); hideIn(20000); }   // 20 s: zgubiony koniec mowy
             else if (m.action === 'TTS_QUEUE_IDLE') hideIn(700);   // zaraz następna kwestia → zostaje
         });
         chrome.storage.onChanged.addListener(function (ch, a) {

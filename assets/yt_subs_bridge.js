@@ -234,7 +234,10 @@
             var info = getInfo();
             if (!info.videoId || (d.videoId && info.videoId !== d.videoId)) throw new Error('Player jeszcze nie gotowy');
             if (!info.tracks.length) throw new Error('Ten film nie ma napisów');
-            var track = pickTrack(info.tracks);
+            // [AGENT-EXP] 2026-12-27: d.oryg = napisy w innym języku niż lektor (oryginał do nakładki)
+            var tracks = d.oryg ? info.tracks.filter(function (t) { return !isTgt(t.languageCode); }) : info.tracks;
+            if (!tracks.length) throw new Error('Ten film nie ma napisów');
+            var track = pickTrack(tracks);
             // [AGENT-EXP] 2026-10-21: d.tlang = 'pl' → polska wersja od YouTube (polska ścieżka zostaje sobą)
             var isPlTrack = isTgt(track.languageCode);
             var tl = '';

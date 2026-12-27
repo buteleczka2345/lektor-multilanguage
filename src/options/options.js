@@ -68,6 +68,7 @@ const SCHEMA = [
     { k: 'ytTlangPl', t: 'bool', def: true, label: 'YouTube: najpierw tłumaczenie z YouTube', hint: 'Lektor bierze gotowe tłumaczenie filmu z YouTube. Gdy film go nie ma, tłumaczy silnik wybrany wyżej.' },   // [AGENT-EXP] 2026-10-21
     // [AGENT-EXP] 2026-10-15 — całe zdania zamiast kawałków (lokalny Translator Chrome i silniki sieciowe).
     { k: 'extTrContext', t: 'bool', def: true, label: 'Tłumacz z kontekstem (do pauzy w mowie)', krotko: 'Tłumacz widzi sąsiednie kwestie, więc lepiej trafia w sens (ty / wy, on / ona).', hint: 'Kolejne kwestie idą do tłumacza razem — aż do dłuższej przerwy w mowie (2 s), najwyżej 8 kwestii — więc tłumacz widzi, co było przed i po (ty / wy, on / ona). Lektor dalej czyta kwestia po kwestii. Gdy tłumacz pomiesza linie, te kwestie są tłumaczone pojedynczo. Wyłączone = każda kwestia osobno.' },   // [AGENT-EXP] 2026-10-17
+    { k: 'czytajZdania', t: 'bool', def: false, label: 'Czytaj całymi zdaniami', krotko: 'Kawałki jednego zdania z gotowych napisów lektor czyta razem, bez przerwy w połowie.', hint: 'Dotyczy napisów, które już są w języku lektora: YouTube, Netflix, plik i całe napisy na innych stronach. Tłumaczone łączy opcja „Tłumacz całe zdania”. Gdy aktor robi pauzę w środku zdania, lektor powie dalszy ciąg trochę wcześniej. Nie dotyczy napisów czytanych na żywo z ekranu. Po zmianie odśwież stronę z filmem.' },   // [AGENT-EXP] 2026-12-27
     { k: 'extTrJoinSentences', t: 'bool', def: true, label: 'Tłumacz całe zdania', krotko: 'Kawałki jednego zdania idą do tłumacza razem. Na żywo lektor zaczyna chwilę później.', hint: 'Kwestie, które są kawałkami jednego zdania („I told you that if you” + „came back, I’d leave.”), idą do tłumacza razem — tłumaczenie ma sens zamiast urywków (YouTube, całe napisy, Łowca, LIVE, OCR). Na żywo niedokończone zdanie czeka na dalszy ciąg (do ~6 s), więc lektor zaczyna chwilę później.' },
     { k: 'extTrChunk', zaaw: true, t: 'select', def: 'mieszane', label: 'Wielkość porcji', hint: 'Ile wyrazów w jednym zapytaniu; „mieszane” losuje za każdym razem', options: [
       ['100', '100 wyrazów'], ['300', '300 wyrazów'], ['400', '400 wyrazów'], ['mieszane', 'Mieszane (100/300/400)']] },
@@ -120,6 +121,10 @@ const SCHEMA = [
     { k: 'lektorControlsOn', t: 'bool', def: true, label: 'Przyciski ◄ − 1.0x + ► w panelu', hint: '◄ ► przewijają film o 5 s, − + zmieniają prędkość lektora.' },
     { k: 'uiScale', t: 'range', def: 100, min: 80, max: 200, step: 10, unit: '%', label: 'Skala panelu', hint: 'Wielkość panelu „🎤 Lektor — co mówię”.' },
     { k: 'captionOverlay', t: 'bool', def: false, label: 'Nakładka z czytanym tekstem', hint: 'Zdanie, które lektor właśnie czyta, także na pełnym ekranie. Przeciągniesz je myszką w dowolne miejsce.' },
+    // [AGENT-EXP] 2026-12-27: trzy następne działają tylko z nakładką (zalezneNakladki)
+    { k: 'captionOriginal', t: 'bool', def: false, label: 'Oryginał pod tłumaczeniem', hint: 'Pod tłumaczeniem widać to samo zdanie w języku filmu. Działa, gdy Multilektor ma całe napisy w tym języku.' },
+    { k: 'captionBlok', t: 'bool', def: true, label: 'Kilka zdań naraz', hint: 'Na filmie stoi cały fragment, a lektor czyta zdanie po zdaniu, każde w swoim czasie.' },
+    { k: 'captionSize', t: 'range', def: 100, min: 50, max: 200, step: 10, unit: '%', label: 'Rozmiar nakładki', hint: 'Wielkość liter nakładki. Litery rosną i maleją razem z filmem.' },
     // [AGENT-EXP] 2026-11-26: opis uzupełniony o to, co było w popupie (dolna linia, ⏱, ⏭); 2026-12-27: z karty tłumaczenia
     { k: 'lektorBar', t: 'bool', def: true, label: '📊 Pasek lektora: nagrany dźwięk do przodu', krotko: 'Cienki pasek na dole filmu: pokazuje, na ile do przodu lektor ma nagrany dźwięk.', hint: 'Cienki pasek na dole filmu, zgodny z jego osią czasu. Górna linia: zielone = przeczytane, pomarańczowe = dźwięk lektora już nagrany, jasnoszare = tekst gotowy, dźwięku jeszcze nie ma, ciemne = czeka na tłumaczenie, biała kreska = bieżące miejsce. Dolna linia: białe = obejrzane, pomarańczowe = zapas nagrań. Obok: na ile minut do przodu lektor ma nagrany dźwięk, ⏱ opóźnienie lektora, ⏭ pominięte kwestie (ostatnie 10 min).' }   // [AGENT-EXP] 2026-10-17
   ]}
@@ -254,6 +259,7 @@ function pokazReset(f) {
   const d = f.def, dom = d.t === 'bool' ? f.input.checked === d.def : d.t === 'range' ? Number(f.input.value) === d.def : f.input.value === String(d.def);
   f.reset.classList.toggle('nie', dom);
   if (d.k === 'lektorPanelOn') zaleznePanelu();
+  if (d.k === 'captionOverlay') zalezneNakladki();
   if (/^extTr(Other)?Engine$/.test(d.k)) stanTlumaczy();
 }
 // [AGENT-EXP] 2026-12-27: „Tłumacz w internecie” działa tylko przy „Chrome na komputerze”; uwaga, gdy wybrany tłumacz nie zna języka lektora (np. Bing — suahili zna, wolof nie)
@@ -266,6 +272,7 @@ async function stanTlumaczy() {
     f.uwaga.textContent = nie ? '⚠ Ten tłumacz nie zna języka lektora — tłumaczy drugi.' : '';
   });
 }
+function zalezneNakladki() { ['captionOriginal', 'captionBlok', 'captionSize'].forEach((k) => { fields[k].input.disabled = !fields.captionOverlay.input.checked; }); }
 function zaleznePanelu() { ['lektorControlsOn', 'uiScale'].forEach((k) => { fields[k].input.disabled = !fields.lektorPanelOn.input.checked; }); }
 function doDomyslnej(f) {   // przez zdarzenia pola, więc zapis idzie tą samą drogą co zmiana ręką (samo usunięcie klucza nie dociera do działającego lektora)
   if (f.def.t === 'bool') f.input.checked = f.def.def; else f.input.value = String(f.def.def);
@@ -1244,6 +1251,10 @@ function buildExport() {
     chrome.storage.local.get(null, (all) => {
       const data = {};
       Object.keys(all || {}).forEach((k) => { if (!EXPORT_SKIP(k) && !EXPORT_BEZ.includes(k)) data[k] = all[k]; });
+      // [AGENT-EXP] 2026-12-27: także opcje nieruszane (wartość domyślna), żeby import wyłączał to, co gdzie indziej było włączone.
+      // Bez czasu przechowywania — skrócenie go od razu skasowałoby starsze napisy i nagrania.
+      Object.values(fields).forEach(({ def: d }) => { if (d && d.def !== undefined && !(d.k in data) && !EXPORT_SKIP(d.k) && !EXPORT_BEZ.includes(d.k) && !['pamiecNapisowDni', 'liveBufTTLDays'].includes(d.k)) data[d.k] = d.def; });
+      if (data.extTrEngine === 'lokalny') data.extTrOn = false;   // „lokalny” = tłumaczenie sieciowe wyłączone
       const blob = new Blob([JSON.stringify({ lektorExport: 1, version: chrome.runtime.getManifest().version, data }, null, 2)], { type: 'application/json' });
       const d = new Date(), p = (n) => String(n).padStart(2, '0');
       const a = el('a'); a.href = URL.createObjectURL(blob);

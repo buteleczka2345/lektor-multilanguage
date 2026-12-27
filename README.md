@@ -16,6 +16,9 @@ Multilektor to **wielojęzyczny lektor napisów** dla stron streamingowych. Pobi
 - **„Po pauzie doczytaj zaległe”:** po zatrzymaniu filmu lektor kończy zaległe zdania (Ustawienia → Karty i pauza).
 - **YouTube:** gdy film mówi w języku lektora, głośność filmu wraca do poprzedniej.
 - **Phonon:** cichszy, bez trzasków.
+- **Większa nakładka z napisem:** żółty tekst na dole filmu, kilka zdań naraz, regulowany rozmiar, opcjonalnie oryginał pod tłumaczeniem. Napis stoi, aż pojawi się następny (Ustawienia → Wygląd na filmie, domyślnie wyłączona).
+- **„Czytaj całymi zdaniami”:** lektor nie robi przerwy w połowie zdania w napisach, które już są w jego języku (Ustawienia, domyślnie wyłączone).
+- **Eksport ustawień** zapisuje wszystkie opcje ze strony Ustawień, także te nieruszane.
 
 ## Co nowego w 3.7.9
 

@@ -84,16 +84,33 @@ if (!('__lektorBufPauza' in window)) {
         }
         return (a + ' ' + b).replace(/\s+/g, ' ').trim();
     }
+    // [AGENT-EXP] 2026-12-27: automatyczne napisy często nie mają kropek, a nowe zdanie widać po dużej literze. Zwraca funkcję: czy kwestia t zaczyna nowe zdanie.
+    // Imię („John”) i angielskie „I” też są z dużej, więc liczy się tylko słowo, które w tych napisach jest także z małej. Gdy prawie każda linijka
+    // zaczyna się dużą literą, duża litera nic nie znaczy.
+    function zdDuze(list, field) {
+        var male = new Set(), lc = 0, uc = 0, p = '';
+        (list || []).forEach(function (c) {
+            var t = zdPlain(c && c[field]);
+            (t.match(/[\p{L}\p{M}'’]+/gu) || []).forEach(function (w) { if (/^\p{Ll}/u.test(w)) male.add(w); });
+            if (p && !zdEnds(p)) { if (/^\p{Ll}/u.test(t)) lc++; else if (/^\p{Lu}/u.test(t)) uc++; }
+            p = t;
+        });
+        if (lc < (lc + uc) * 0.2 || !lc) return function () { return false; };
+        return function (t) {
+            var w = (/^["'“„«]*(\p{Lu}[\p{L}\p{M}'’]*)/u.exec(zdPlain(t)) || [])[1];
+            return !!w && male.has(w.toLowerCase());
+        };
+    }
     // Lista {startMs, endMs, [field]} → nowa lista zdań {startMs, endMs, [field]}; wejście bez zmian.
     function zdMerge(list, field) {
         if (!zdOn || !list || list.length < 2) return list;
         field = field || 'text';
-        var out = [], g = null;
+        var out = [], g = null, duze = zdDuze(list, field);
         for (var i = 0; i < list.length; i++) {
             var c = list[i], t = String((c && c[field]) || '').replace(/\s+/g, ' ').trim();
             if (!t) continue;
             var st = +c.startMs || 0, en = Math.max(+c.endMs || 0, st + 400);
-            if (g && en - g.startMs <= ZD_MAX_MS && zdContinues(g[field], t, st - g.endMs)) {
+            if (g && en - g.startMs <= ZD_MAX_MS && !duze(t) && zdContinues(g[field], t, st - g.endMs)) {
                 g[field] = zdJoin(g[field], t);
                 g.endMs = Math.max(g.endMs, en);
                 continue;
@@ -1159,6 +1176,7 @@ if (!('__lektorBufPauza' in window)) {
                 if (!t || isBlockedPhrase(t)) return null;
                 return { id: 'file_' + i, text: t, startMs: c.startMs, endMs: c.endMs };
             }).filter(Boolean);
+            fileSubs = window.__LektorSched.zdania(fileSubs);   // [AGENT-EXP] 2026-12-27
             filePreloaded.clear();
             filePlayed.clear();
             startFileLoop();
@@ -1520,6 +1538,25 @@ if (!('__lektorBufPauza' in window)) {
         } catch (e) {}
     }
 
+    // [AGENT-EXP] 2026-12-27: oryginał pod tłumaczeniem w nakładce. Gdy napisy przyszły już w języku lektora (tłumaczenie YouTube, gotowa ścieżka), oryginału
+    // w nich nie ma — pobieramy go osobno i dobieramy po czasie (środek kwestii oryginału w czasie zdania). Tylko do pokazania, nie do pamięci napisów.
+    var orygLista = null;
+    function oryginal() {
+        if (IS_EMBED || !opt('captionOverlay', false) || !opt('captionOriginal', false) || orygLista === ttSubs || !ttSubs.length) return;
+        if (!ttSubs.every(function (c) { return c.text && (!c.src || c.src === c.text); })) return;   // oryginał już jest
+        var lista = orygLista = ttSubs;
+        bridgeCall('get', { videoId: ttVideoId, oryg: true }, function (r) {
+            if (lista !== ttSubs || !r.ok || isTgt(r.lang)) return;
+            var i = 0;
+            parseSrt(r.srt).forEach(function (o) {
+                var s = (o.startMs + o.endMs) / 2;
+                while (i < lista.length && lista[i].endMs <= s) i++;
+                var c = lista[i];
+                if (c && c.startMs <= s) c.oryg = (c.oryg ? c.oryg + ' ' : '') + o.src;
+            });
+        });
+    }
+    try { if (window.__LivedubOpts) window.__LivedubOpts.onChange(function () { oryginal(); }); } catch (e) {}   // nakładka włączona w trakcie filmu
     function autoLoad(vid, attempt, skipMem, noYtTr) {
         if (!attempt && !skipMem) {
             var memToken = ++autoToken;
@@ -1531,7 +1568,7 @@ if (!('__lektorBufPauza' in window)) {
                 // [AGENT-EXP] zapis sprzed „całych zdań” (tłumaczone kawałki) — pobierz i przetłumacz jeszcze raz
                 if (zdOn && !mem.zd && !isTgt(mem.lang)) { autoLoad(vid, 0, true); return; }
                 var cues = mem.cues.map(function (c) { return { startMs: c[0], endMs: c[1], src: c[2], text: c[3] || null }; });
-                ttSubs = cues;
+                ttSubs = isTgt(mem.lang) ? window.__LektorSched.zdania(cues) : cues;   // [AGENT-EXP] 2026-12-27
                 ttSrcLabel = 'pamięć napisów (napisy YouTube)';   // [FIX 2026-11-02] „czytam z: …"
                 ttPlayed.clear(); ttPreloaded.clear();
                 var missing = cues.filter(function (c) { return !c.text; }).length;
@@ -1539,6 +1576,7 @@ if (!('__lektorBufPauza' in window)) {
                     autoBusy = false;
                     startTtLoop();
                     setStatus('Z pamięci — napisy PL: ' + cues.length + ' kwestii, lektor czyta');
+                    oryginal();
                     return;
                 }
                 autoTranslate(cues, mem.lang, memToken); // dokończ tylko brakujące
@@ -1561,13 +1599,14 @@ if (!('__lektorBufPauza' in window)) {
                 if (!yc.length) { autoLoad(vid, attempt, true, true); return; }
                 // auto-napisy to kawałki zdań — przy „całych zdaniach” sklejamy je jak przy tłumaczeniu
                 yc = zdMerge(yc, 'src').map(function (c) { return { startMs: c.startMs, endMs: c.endMs, src: c.src, text: c.src }; });
-                ttSubs = yc;
+                ttSubs = yc = window.__LektorSched.zdania(yc);   // [AGENT-EXP] 2026-12-27
                 ttSrcLabel = r.ytTr ? 'napisy YouTube — tłumaczenie YouTube' : TGT() === 'pl' ? 'polskie napisy YouTube' : 'napisy YouTube';   // [FIX 2026-11-02]
                 ttPlayed.clear(); ttPreloaded.clear();
                 ytMemSave(vid, TGT(), yc);
                 autoBusy = false;
                 startTtLoop();
                 setStatus('Napisy PL' + (r.ytTr ? ' (tłumaczenie YouTube)' : '') + ': ' + yc.length + ' kwestii');
+                oryginal();
             });
             return;
         }
@@ -1591,9 +1630,11 @@ if (!('__lektorBufPauza' in window)) {
             if (isTgt(r.lang)) { // natywne polskie — bez tłumaczenia
                 cues.forEach(function (c) { c.text = c.src; });
                 ytMemSave(vid, r.lang, cues);
+                ttSubs = window.__LektorSched.zdania(cues);   // [AGENT-EXP] 2026-12-27: w pamięci zostają surowe
                 autoBusy = false;
                 startTtLoop();
                 setStatus('Napisy PL: ' + cues.length + ' kwestii');
+                oryginal();
                 return;
             }
             ytMemSave(vid, r.lang, cues); // plik w pamięci — przy powrocie bez pobierania
@@ -1845,7 +1886,7 @@ if (!('__lektorBufPauza' in window)) {
                     if (isBlockedPhrase(sub.text)) return false;
                     if (window.__LivedubPanel) {
                         if (window.__LivedubPanel.isBlocked(sub.text)) { window.__LivedubPanel.log(sub.text, 'blocked'); return false; }
-                        window.__LivedubPanel.log(sub.text, 'spoken');
+                        window.__LivedubPanel.log(sub.text, 'spoken', sub.oryg || sub.src);
                     }
                 },
                 afterPlay: function (sub) {

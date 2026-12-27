@@ -67,16 +67,33 @@ if (!('__lektorBufPauza' in window)) {
         }
         return (a + ' ' + b).replace(/\s+/g, ' ').trim();
     }
+    // [AGENT-EXP] 2026-12-27: automatyczne napisy często nie mają kropek, a nowe zdanie widać po dużej literze. Zwraca funkcję: czy kwestia t zaczyna nowe zdanie.
+    // Imię („John”) i angielskie „I” też są z dużej, więc liczy się tylko słowo, które w tych napisach jest także z małej. Gdy prawie każda linijka
+    // zaczyna się dużą literą, duża litera nic nie znaczy.
+    function zdDuze(list, field) {
+        var male = new Set(), lc = 0, uc = 0, p = '';
+        (list || []).forEach(function (c) {
+            var t = zdPlain(c && c[field]);
+            (t.match(/[\p{L}\p{M}'’]+/gu) || []).forEach(function (w) { if (/^\p{Ll}/u.test(w)) male.add(w); });
+            if (p && !zdEnds(p)) { if (/^\p{Ll}/u.test(t)) lc++; else if (/^\p{Lu}/u.test(t)) uc++; }
+            p = t;
+        });
+        if (lc < (lc + uc) * 0.2 || !lc) return function () { return false; };
+        return function (t) {
+            var w = (/^["'“„«]*(\p{Lu}[\p{L}\p{M}'’]*)/u.exec(zdPlain(t)) || [])[1];
+            return !!w && male.has(w.toLowerCase());
+        };
+    }
     // Lista {startMs, endMs, [field]} → nowa lista zdań {startMs, endMs, [field]}; wejście bez zmian.
     function zdMerge(list, field) {
         if (!zdOn || !list || list.length < 2) return list;
         field = field || 'text';
-        var out = [], g = null;
+        var out = [], g = null, duze = zdDuze(list, field);
         for (var i = 0; i < list.length; i++) {
             var c = list[i], t = String((c && c[field]) || '').replace(/\s+/g, ' ').trim();
             if (!t) continue;
             var st = +c.startMs || 0, en = Math.max(+c.endMs || 0, st + 400);
-            if (g && en - g.startMs <= ZD_MAX_MS && zdContinues(g[field], t, st - g.endMs)) {
+            if (g && en - g.startMs <= ZD_MAX_MS && !duze(t) && zdContinues(g[field], t, st - g.endMs)) {
                 g[field] = zdJoin(g[field], t);
                 g.endMs = Math.max(g.endMs, en);
                 continue;
@@ -1352,7 +1369,7 @@ if (!('__lektorBufPauza' in window)) {
         } catch (e) {}
     }
 
-    function panelLog(text, status) {
+    function panelLog(text, status, src) {   // src = oryginał do nakładki
         if (!panelList) return;
         try {
             var row = document.createElement('div');
@@ -1369,7 +1386,7 @@ if (!('__lektorBufPauza' in window)) {
             var bx = mkBtn('🚫', 'Zablokuj tę frazę', function () { addUserPhrase(text); });
             row.appendChild(icon); row.appendChild(tx); row.appendChild(bx);
             panelList.insertBefore(row, panelList.firstChild);
-            if (status === 'spoken') window.__LektorUI.caption(text);   // [AGENT-EXP] 2026-12-27: nakładka także poza YouTube i Netflixem
+            if (status === 'spoken') window.__LektorUI.caption(text, src, isUserBlocked);   // [AGENT-EXP] 2026-12-27: nakładka także poza YouTube i Netflixem
             while (panelList.childNodes.length > 30) panelList.removeChild(panelList.lastChild);
         } catch (e) {}
     }
@@ -1533,7 +1550,7 @@ if (!('__lektorBufPauza' in window)) {
     }
     try { chrome.runtime.onMessage.addListener(function (m) { if (m && m.action === 'LEKTOR_FILE_RECHECK') fileForMe(fileApply); }); } catch (e) {}
     function autoApplyNow(keep) {
-        fileSubs = autoSubs.slice();
+        fileSubs = window.__LektorSched.zdania(autoSubs).slice();   // [AGENT-EXP] 2026-12-27
         if (!keep) {   // [AGENT-EXP] 2026-10-25: keep = ta sama lista urosła (dobrane części napisów) — przeczytane zostają przeczytane
             filePreloaded.clear();
             filePlayed.clear();
@@ -1580,6 +1597,7 @@ if (!('__lektorBufPauza' in window)) {
                 if (isBlockedPhrase(t) || isUserBlocked(t)) return null;
                 return { id: 'file_' + i, text: t, startMs: c.startMs, endMs: c.endMs };
             }).filter(Boolean);
+            fileSubs = window.__LektorSched.zdania(fileSubs);   // [AGENT-EXP] 2026-12-27
             filePreloaded.clear();
             filePlayed.clear();
             setFileOwner();   // [FIX 2026-11-25]
@@ -1639,7 +1657,7 @@ if (!('__lektorBufPauza' in window)) {
                     if (isBlockedPhrase(sub.text)) return false; // blokujemy "Only the translation ,,"
                     // [AGENT-EXP] 2026-12-27: panel i nakładka także przy całych napisach (dawniej pusty panel, a „🚫” z panelu nie działało)
                     if (isUserBlocked(sub.text)) { panelLog(sub.text, 'blocked'); return false; }
-                    panelLog(sub.text, 'spoken');
+                    panelLog(sub.text, 'spoken', sub.src);
                 }
             });
         }, 50);

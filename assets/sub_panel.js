@@ -110,7 +110,7 @@
         } catch (e) {}
     }
 
-    function panelLog(text, status) {
+    function panelLog(text, status, src) {   // src = oryginał do nakładki
         if (!list) return;
         try {
             var row = document.createElement('div');
@@ -127,7 +127,7 @@
             var bx = mkBtn('🚫', 'Zablokuj tę frazę', function () { addUserPhrase(text); });
             row.appendChild(icon); row.appendChild(tx); row.appendChild(bx);
             list.insertBefore(row, list.firstChild);
-            if (status === 'spoken') window.__LektorUI.caption(text);
+            if (status === 'spoken') window.__LektorUI.caption(text, src, isUserBlocked);
             while (list.childNodes.length > 30) list.removeChild(list.lastChild);
         } catch (e) {}
     }
